@@ -719,6 +719,7 @@ if (path === '/products' && method === 'POST') {
         .insert([{
             name: productData.name,
             category: productData.category || 'sonstiges',
+            tax_rate: (productData.tax_rate != null && productData.tax_rate !== '' && [0, 7, 19].includes(Number(productData.tax_rate))) ? Number(productData.tax_rate) : 19, // sql/products_tax_rate.sql
             image: productData.image || '📦',
             member_price: productData.member_price,
             guest_price: productData.guest_price,
@@ -769,6 +770,8 @@ if (pathParts[0] === 'products' && pathParts[1] && method === 'PUT') {
         .update({
             name: productData.name,
             category: productData.category,
+            // nur ändern, wenn mitgeschickt (undefined wird nicht gespeichert)
+            tax_rate: (productData.tax_rate != null && productData.tax_rate !== '' && [0, 7, 19].includes(Number(productData.tax_rate))) ? Number(productData.tax_rate) : undefined,
             image: productData.image,
             member_price: productData.member_price,
             guest_price: productData.guest_price,
@@ -852,6 +855,11 @@ if (path === '/transactions' && method === 'GET') {
         if (since && isNaN(Date.parse(since))) {
             return res.status(400).json({ error: 'Ungültiger Zeitpunkt (since)' });
         }
+        // Optional: nur Buchungen bis einschließlich diesem Zeitpunkt (Beleg im Admin nachträglich)
+        const until = url.searchParams.get('until');
+        if (until && isNaN(Date.parse(until))) {
+            return res.status(400).json({ error: 'Ungültiger Zeitpunkt (until)' });
+        }
         const pageSize = 1000;
         let all = [];
 
@@ -868,6 +876,9 @@ if (path === '/transactions' && method === 'GET') {
             }
             if (since) {
                 userQuery = userQuery.gt('created_at', since);
+            }
+            if (until) {
+                userQuery = userQuery.lte('created_at', until);
             }
 
             const { data, error } = await userQuery;

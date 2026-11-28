@@ -60,4 +60,9 @@ Jochen ist kein Entwickler: Schritte für GitHub Desktop/Supabase konkret erklä
   für Barkeeper Saldo minus `balance_at_closing` (Schichtsumme; liegt der Saldo darüber, wurde im Admin
   abgerechnet → normaler Saldo). Überschuss → Trinkgeldkasse (wird vom Übergabebestand abgezogen).
   Kein Abschöpfen beim Tagesabschluss – macht Jochen zu Hause. Wechselgeld-Tabelle = Anfangsbestand.
+- Beleg Seite 2 „Verkaufte Produkte“ (seit 28.11.2026): Kasse speichert je Abrechnung
+  `system_breakdown.products` (Name, Menge, Betrag, `tax_rate`, mit Verzehrkarte bezahlt). Tagesabschluss =
+  alle Abrechnungen des Tages. Ältere Abrechnungen ohne Produktzeilen rechnet der Admin aus den Buchungen
+  (`/api/transactions?user_id&since&until`). Steuersatz steht in `products.tax_rate` (19/7/0).
+  Beim Drucken eines Tagesabschlusses fragt der Admin, ob der Barkeeper-Account abgerechnet werden soll.
 - In `kasse.html` steht am Ende des ersten `<style>` ein verirrtes `` `; `` – neue CSS-Regeln **davor** einfügen.

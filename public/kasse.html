@@ -4879,6 +4879,8 @@ async function openCashClosingModal() {
             voucherRefundsTotal: voucherRefundsTotal,
             voucherRefundsCount: voucherRefundsCount,
             showVoucher: showVoucher,
+            // Produktübersicht für Seite 2 des Belegs (Steuersatz zum Zeitpunkt der Abrechnung)
+            productSales: typeof summarizeProductSales === 'function' ? summarizeProductSales(unbilledTransactions, products) : null,
             timestamp: now.toISOString()
         };
         
@@ -5072,6 +5074,9 @@ function openCashCountModal() {
         voucher_refunds_total: cashClosingData.voucherRefundsTotal,
         voucher_refunds_count: cashClosingData.voucherRefundsCount
     };
+    if (Array.isArray(cashClosingData.productSales)) {
+        ccSystemBreakdown.products = cashClosingData.productSales;
+    }
     closeCashClosingModal();
 
     const rowHtml = (group, value, count) => `

@@ -77,10 +77,141 @@
     </table>`;
     }
 
+    // ---------------- Produktübersicht (Seite 2) ----------------
+
+    // Steuersatz eines Produkts: gepflegter Wert, sonst Vorschlag nach Kategorie
+    function productTaxRate(product) {
+        if (product && product.tax_rate !== null && product.tax_rate !== undefined && product.tax_rate !== '') {
+            return Number(product.tax_rate);
+        }
+        const category = product && product.category;
+        if (category === 'snacks') return 7;
+        if (['geschenkgutscheine', 'verzehrkarten', 'restzahlungen'].includes(category)) return 0;
+        return 19;
+    }
+
+    // Fasst die Buchungen eines Barkeeper-Accounts zu einer Zeile pro Produkt zusammen.
+    // Barverkäufe und mit Verzehrkarte bezahlte Produkte zählen mit ihrem Steuersatz,
+    // verkaufte Verzehrkarten/Gutscheine mit 0 % (Mehrzweck-Gutschein), Rückgaben negativ mit 0 %.
+    // Ergebnis: [{ name, quantity, total, tax_rate, voucher_total }] – wird mit der Abrechnung gespeichert.
+    function summarizeProductSales(transactions, products) {
+        const byId = {};
+        (products || []).forEach(p => { byId[p.id] = p; });
+        const rows = {};
+        (transactions || []).forEach(t => {
+            if (!t || t.cancelled) return;
+            const method = t.payment_method;
+            if (method !== 'cash' && method !== 'voucher_card' && method !== 'voucher_refund') return;
+            const product = byId[t.product_id];
+            const isRefund = method === 'voucher_refund';
+            const baseName = t.product_name || (product && product.name) || 'Unbekanntes Produkt';
+            const name = isRefund ? `${baseName} (Rückgabe)` : baseName;
+            const rate = isRefund ? 0 : productTaxRate(product);
+            const amount = Math.abs(parseFloat(t.total) || 0) * (isRefund ? -1 : 1);
+            const quantity = (parseInt(t.quantity, 10) || 1) * (isRefund ? -1 : 1);
+            const key = `${name}|${rate}`;
+            if (!rows[key]) rows[key] = { name, quantity: 0, total: 0, tax_rate: rate, voucher_total: 0 };
+            rows[key].quantity += quantity;
+            rows[key].total = Math.round((rows[key].total + amount) * 100) / 100;
+            if (method === 'voucher_card') {
+                rows[key].voucher_total = Math.round((rows[key].voucher_total + amount) * 100) / 100;
+            }
+        });
+        return Object.values(rows).sort((a, b) => a.name.localeCompare(b.name, 'de'));
+    }
+
+    // Zeilen mehrerer Abrechnungen (z. B. alle Schichten des Tages) zusammenführen
+    function mergeProductSales(lists) {
+        const rows = {};
+        lists.forEach(list => (list || []).forEach(r => {
+            const key = `${r.name}|${r.tax_rate}`;
+            if (!rows[key]) rows[key] = { name: r.name, quantity: 0, total: 0, tax_rate: r.tax_rate, voucher_total: 0 };
+            rows[key].quantity += r.quantity || 0;
+            rows[key].total = Math.round((rows[key].total + (parseFloat(r.total) || 0)) * 100) / 100;
+            rows[key].voucher_total = Math.round((rows[key].voucher_total + (parseFloat(r.voucher_total) || 0)) * 100) / 100;
+        }));
+        return Object.values(rows).sort((a, b) => a.name.localeCompare(b.name, 'de'));
+    }
+
+    // Welche Abrechnungen gehören auf Seite 2? Schichtwechsel: nur diese Schicht. Tagesabschluss: der ganze Tag.
+    function productScope(c, dayClosings) {
+        if (c.closing_type === 'shift') return [c];
+        const list = (dayClosings || []).filter(x => x && x.id !== c.id);
+        return list.concat([c]);
+    }
+
+    // Gespeicherte Produktzeilen der Abrechnungen; null, wenn bei einer Abrechnung keine vorliegen (ältere Belege)
+    function storedProductSales(c, dayClosings) {
+        const scope = productScope(c, dayClosings);
+        const lists = scope.map(x => (x.system_breakdown || {}).products);
+        if (lists.some(l => !Array.isArray(l))) return null;
+        return mergeProductSales(lists);
+    }
+
+    function productSalesPage(c, rows, dayClosings) {
+        if (!rows) return '';
+        const isShift = c.closing_type === 'shift';
+        const rates = [19, 7, 0];
+        const labels = { 19: 'Getränke<br>19 %', 7: 'Speisen<br>7 %', 0: 'Gutscheine<br>0 %' };
+        const sums = { 19: 0, 7: 0, 0: 0 };
+        let qtySum = 0, totalSum = 0, voucherSum = 0;
+        const body = rows.map(r => {
+            const rate = rates.includes(Number(r.tax_rate)) ? Number(r.tax_rate) : 19;
+            const total = parseFloat(r.total) || 0;
+            sums[rate] += total;
+            qtySum += r.quantity || 0;
+            totalSum += total;
+            voucherSum += parseFloat(r.voucher_total) || 0;
+            return `
+                <tr>
+                    <td>${escapeHtml(r.name)}</td>
+                    <td class="num">${r.quantity}</td>
+                    <td class="num">${euro(total)}</td>
+                    ${rates.map(x => `<td class="num">${x === rate ? euro(total) : ''}</td>`).join('')}
+                </tr>`;
+        }).join('');
+        const tax = rate => {
+            const gross = Math.round(sums[rate] * 100) / 100;
+            return Math.round((gross - gross / (1 + rate / 100)) * 100) / 100;
+        };
+        const scope = productScope(c, dayClosings);
+        const scopeText = isShift
+            ? 'Verkäufe dieser Schicht'
+            : (scope.length > 1 ? `Verkäufe des ganzen Tages (${scope.length} Abrechnungen: ${scope.map(x => 'BK-' + x.id).join(', ')})` : 'Verkäufe des Tages');
+
+        return `
+    <div class="page2">
+        <div class="head">
+            <h1>Verkaufte Produkte</h1>
+            <img src="${location.origin}/Saarcade-Logo.png" alt="Saarcade e.V." onerror="this.style.display='none'">
+        </div>
+        <table class="meta">
+            <tr><td style="width: 25%;"><strong>Veranstaltung:</strong></td><td>${escapeHtml(c.event_name)}</td>
+                <td style="width: 20%;"><strong>Beleg-Nr.:</strong></td><td>BK-${c.id} (Seite 2)</td></tr>
+            <tr><td><strong>Datum:</strong></td><td>${formatDate(c.closing_date)}</td>
+                <td><strong>Kasse:</strong></td><td>${escapeHtml(c.bartender_name || '–')}</td></tr>
+        </table>
+        <p class="small" style="margin: 0 0 6px;">${scopeText}</p>
+        ${rows.length ? `
+        <table class="count products">
+            <thead><tr><th>Produkt</th><th class="num">Menge</th><th class="num">Gesamt</th>${rates.map(x => `<th class="num">${labels[x]}</th>`).join('')}</tr></thead>
+            <tbody>${body}</tbody>
+            <tfoot>
+                <tr><td>Gesamt</td><td class="num">${qtySum}</td><td class="num">${euro(totalSum)}</td>${rates.map(x => `<td class="num">${euro(sums[x])}</td>`).join('')}</tr>
+                <tr><td colspan="3">enthaltene Umsatzsteuer</td>${rates.map(x => `<td class="num">${euro(tax(x))}</td>`).join('')}</tr>
+            </tfoot>
+        </table>
+        ${voucherSum ? `<p class="small" style="margin-top: 6px;">davon mit Verzehrkarte bezahlt: ${euro(voucherSum)} (kein Bargeld – das Geld kam beim Kartenverkauf in die Kasse)</p>` : ''}
+        ` : '<p>Keine Verkäufe gebucht.</p>'}
+    </div>`;
+    }
+
     // Baut den kompletten Beleg als HTML-Dokument (A4).
     // c.closing_type: 'shift' = Zwischenabrechnung beim Schichtwechsel, sonst Tagesabschluss (auch ältere Belege).
     // dayClosings: alle Abrechnungen des Tages (für die Tagesübersicht beim Tagesabschluss).
-    function buildCashClosingReceipt(c, dayClosings) {
+    // productSales (optional): fertige Produktzeilen für Seite 2 (z. B. im Admin aus den Buchungen berechnet);
+    // ohne Angabe werden die mit der Abrechnung gespeicherten Zeilen genommen.
+    function buildCashClosingReceipt(c, dayClosings, productSales) {
         const b = c.system_breakdown || {};
         const diff = parseFloat(c.difference) || 0;
         let diffNote = 'Kasse stimmt.';
@@ -184,6 +315,12 @@
     .treasurer tr.sep td { font-weight: bold; padding-top: 12px; }
     .treasurer tr.sep td.field { border-bottom: 3px double #000; }
     .treasurer-sign td { width: 50%; padding: 24px 12px 0 0; }
+    /* Seite 2: verkaufte Produkte */
+    .page2 { page-break-before: always; break-before: page; }
+    table.products { font-size: 10pt; }
+    table.products th { vertical-align: bottom; }
+    table.products td:nth-child(n+4), table.products th:nth-child(n+4) { width: 22mm; }
+    table.products tr { page-break-inside: avoid; }
 </style>
 </head>
 <body>
@@ -254,20 +391,22 @@
         Erfasst an der Kasse am ${created.toLocaleDateString('de-DE')} um ${created.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })} Uhr · Saarcade e.V. Thekensystem
     </div>
 
+    ${productSalesPage(c, productSales || storedProductSales(c, dayClosings), dayClosings)}
+
     <script>window.onload = () => window.print();<\/script>
 </body>
 </html>`;
     }
 
     // Schreibt den Beleg in ein (bereits geöffnetes) Fenster und startet den Druck
-    function writeCashClosingReceipt(win, closing, dayClosings) {
+    function writeCashClosingReceipt(win, closing, dayClosings, productSales) {
         win.document.open();
-        win.document.write(buildCashClosingReceipt(closing, dayClosings));
+        win.document.write(buildCashClosingReceipt(closing, dayClosings, productSales));
         win.document.close();
     }
 
     // Druckt den Beleg direkt aus der aktuellen Seite (unsichtbarer Rahmen, kein Pop-up nötig)
-    function printCashClosingReceipt(closing, dayClosings) {
+    function printCashClosingReceipt(closing, dayClosings, productSales) {
         let frame = document.getElementById('cashClosingPrintFrame');
         if (!frame) {
             frame = document.createElement('iframe');
@@ -275,9 +414,12 @@
             frame.style.cssText = 'position: fixed; right: 0; bottom: 0; width: 0; height: 0; border: 0;';
             document.body.appendChild(frame);
         }
-        writeCashClosingReceipt(frame.contentWindow, closing, dayClosings);
+        writeCashClosingReceipt(frame.contentWindow, closing, dayClosings, productSales);
     }
 
+    window.summarizeProductSales = summarizeProductSales;
+    window.storedProductSales = storedProductSales;
+    window.productScope = productScope;
     window.buildCashClosingReceipt = buildCashClosingReceipt;
     window.writeCashClosingReceipt = writeCashClosingReceipt;
     window.printCashClosingReceipt = printCashClosingReceipt;
