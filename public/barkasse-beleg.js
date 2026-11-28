@@ -148,8 +148,104 @@
         return mergeProductSales(lists);
     }
 
+    // Seite 2 des kompletten Belegs: Kopf + Produkttabelle
     function productSalesPage(c, rows, dayClosings) {
         if (!rows) return '';
+        return `
+    <div class="page2">
+        ${sheetHead(c, 'Verkaufte Produkte', `BK-${c.id} (Seite 2)`)}
+        ${productSalesTable(c, rows, dayClosings)}
+    </div>`;
+    }
+
+    // Kopf für Seite 2 / Kassenwart-Blatt
+    function sheetHead(c, title, receiptNo) {
+        return `
+        <div class="head">
+            <h1>${title}</h1>
+            <img src="${location.origin}/Saarcade-Logo.png" alt="Saarcade e.V." onerror="this.style.display='none'">
+        </div>
+        <table class="meta">
+            <tr><td style="width: 25%;"><strong>Veranstaltung:</strong></td><td>${escapeHtml(c.event_name)}</td>
+                <td style="width: 20%;"><strong>Beleg-Nr.:</strong></td><td>${receiptNo}</td></tr>
+            <tr><td><strong>Datum:</strong></td><td>${formatDate(c.closing_date)}</td>
+                <td><strong>Kasse:</strong></td><td>${escapeHtml(c.bartender_name || '–')}</td></tr>
+        </table>`;
+    }
+
+    // Konten für die Eintragungen des Kassenwarts
+    const ACCOUNTS = { 19: '44000', 7: '43000', 0: '37860', donations: '40500' };
+
+    function parseAmount(value) {
+        if (value === null || value === undefined || value === '') return null;
+        const n = typeof value === 'number' ? value : parseFloat(String(value).replace(/\./g, '').replace(',', '.'));
+        return isNaN(n) ? null : Math.round(n * 100) / 100;
+    }
+
+    // Zahlen für das Kassenwart-Feld: Bareinnahmen je Steuersatz, Überschuss (= Spenden) und Fehlbetrag des Tages
+    function treasurerFigures(c, rows, dayClosings) {
+        const scope = productScope(c, dayClosings);
+        const cash = { 19: 0, 7: 0, 0: 0 };
+        (rows || []).forEach(r => {
+            const rate = [19, 7, 0].includes(Number(r.tax_rate)) ? Number(r.tax_rate) : 19;
+            // mit Verzehrkarte bezahlte Produkte brachten kein Bargeld (Geld kam beim Kartenverkauf, 0 %)
+            cash[rate] += (parseFloat(r.total) || 0) - (parseFloat(r.voucher_total) || 0);
+        });
+        Object.keys(cash).forEach(k => { cash[k] = Math.round(cash[k] * 100) / 100; });
+        const surplus = Math.round(scope.reduce((s, x) => s + Math.max(parseFloat(x.difference) || 0, 0), 0) * 100) / 100;
+        const shortage = Math.round(scope.reduce((s, x) => s + Math.max(-(parseFloat(x.difference) || 0), 0), 0) * 100) / 100;
+        const system = Math.round(scope.reduce((s, x) => s + (parseFloat(x.revenue_system) || 0), 0) * 100) / 100;
+        return { cash, surplus, shortage, system, hasRows: Array.isArray(rows) };
+    }
+
+    // Kasten „Eintragungen Kassenwart“. t = { oldBalance, donations } aus dem Admin; ohne t bleiben die Felder leer.
+    function treasurerBox(c, rows, dayClosings, t) {
+        const f = treasurerFigures(c, rows, dayClosings);
+        const filled = !!t;
+        const oldBalance = filled ? parseAmount(t.oldBalance) : null;
+        const donations = filled ? (parseAmount(t.donations) ?? f.surplus) : null;
+        const field = value => `<td class="field num">${value === null || value === undefined ? '' : euro(value)}</td>`;
+        const rateRow = rate => `<tr><td>+ Einnahmen ${rate} % (Konto ${ACCOUNTS[rate]})</td>${field(filled && f.hasRows ? f.cash[rate] : null)}</tr>`;
+        let newBalance = null;
+        if (filled && f.hasRows && oldBalance !== null) {
+            newBalance = Math.round((oldBalance + f.cash[19] + f.cash[7] + f.cash[0] + donations - f.shortage) * 100) / 100;
+        }
+        const cashSum = Math.round((f.cash[19] + f.cash[7] + f.cash[0]) * 100) / 100;
+        const mismatch = filled && f.hasRows && Math.abs(cashSum - f.system) >= 0.01;
+        const today = new Date().toLocaleDateString('de-DE');
+        return `
+    <div class="treasurer">
+        <h2>Eintragungen Kassenwart</h2>
+        <table>
+            <tr><td>Barkassenbestand alt</td>${field(oldBalance)}</tr>
+            ${rateRow(19)}
+            ${rateRow(7)}
+            ${rateRow(0)}
+            <tr><td>+ Spenden / Trinkgeldkasse (Konto ${ACCOUNTS.donations})</td>${field(donations)}</tr>
+            ${filled && f.shortage ? `<tr><td>− Fehlbetrag laut Abrechnung</td><td class="field num">− ${euro(f.shortage)}</td></tr>` : ''}
+            <tr class="sep"><td>= Barkassenbestand neu</td>${field(newBalance)}</tr>
+        </table>
+        ${mismatch ? `<p class="small">Hinweis: Einnahmen nach Steuersatz ${euro(cashSum)}, laut Tablet ${euro(f.system)} – bitte prüfen.</p>` : ''}
+        <table class="treasurer-sign">
+            <tr>
+                <td>${filled ? today : ''}<div class="line">Datum</div></td>
+                <td><div class="line">Unterschrift Kassenwart</div></td>
+            </tr>
+        </table>
+    </div>`;
+    }
+
+    // Kassenwart-Blatt (Admin): Kopf, ausgefülltes Kassenwart-Feld und verkaufte Produkte – wird an den Thekenbeleg geheftet
+    function treasurerSheet(c, rows, dayClosings, t) {
+        return `
+        ${sheetHead(c, 'Kassenwart – Abrechnung Barkasse', `BK-${c.id}`)}
+        ${treasurerBox(c, rows, dayClosings, t)}
+        <h2 style="margin-top: 14px;">Verkaufte Produkte</h2>
+        ${rows ? productSalesTable(c, rows, dayClosings) : '<p>Keine Produktdaten vorhanden.</p>'}`;
+    }
+
+    // Produkttabelle mit Spalten je Steuersatz
+    function productSalesTable(c, rows, dayClosings) {
         const isShift = c.closing_type === 'shift';
         const rates = [19, 7, 0];
         const labels = { 19: 'Getränke<br>19 %', 7: 'Speisen<br>7 %', 0: 'Gutscheine<br>0 %' };
@@ -180,17 +276,6 @@
             : (scope.length > 1 ? `Verkäufe des ganzen Tages (${scope.length} Abrechnungen: ${scope.map(x => 'BK-' + x.id).join(', ')})` : 'Verkäufe des Tages');
 
         return `
-    <div class="page2">
-        <div class="head">
-            <h1>Verkaufte Produkte</h1>
-            <img src="${location.origin}/Saarcade-Logo.png" alt="Saarcade e.V." onerror="this.style.display='none'">
-        </div>
-        <table class="meta">
-            <tr><td style="width: 25%;"><strong>Veranstaltung:</strong></td><td>${escapeHtml(c.event_name)}</td>
-                <td style="width: 20%;"><strong>Beleg-Nr.:</strong></td><td>BK-${c.id} (Seite 2)</td></tr>
-            <tr><td><strong>Datum:</strong></td><td>${formatDate(c.closing_date)}</td>
-                <td><strong>Kasse:</strong></td><td>${escapeHtml(c.bartender_name || '–')}</td></tr>
-        </table>
         <p class="small" style="margin: 0 0 6px;">${scopeText}</p>
         ${rows.length ? `
         <table class="count products">
@@ -202,8 +287,7 @@
             </tfoot>
         </table>
         ${voucherSum ? `<p class="small" style="margin-top: 6px;">davon mit Verzehrkarte bezahlt: ${euro(voucherSum)} (kein Bargeld – das Geld kam beim Kartenverkauf in die Kasse)</p>` : ''}
-        ` : '<p>Keine Verkäufe gebucht.</p>'}
-    </div>`;
+        ` : '<p>Keine Verkäufe gebucht.</p>'}`;
     }
 
     // Baut den kompletten Beleg als HTML-Dokument (A4).
@@ -211,7 +295,14 @@
     // dayClosings: alle Abrechnungen des Tages (für die Tagesübersicht beim Tagesabschluss).
     // productSales (optional): fertige Produktzeilen für Seite 2 (z. B. im Admin aus den Buchungen berechnet);
     // ohne Angabe werden die mit der Abrechnung gespeicherten Zeilen genommen.
-    function buildCashClosingReceipt(c, dayClosings, productSales) {
+    // options.mode: 'theke' (Standard, Kasse) = nur Seite 1 ohne Kassenwart-Feld,
+    //               'full' (Admin) = Seite 1 mit Kassenwart-Feld + Seite 2 Produkte,
+    //               'treasurer' (Admin) = nur Kassenwart-Blatt (Feld + Produkte) zum Anheften an den Thekenbeleg.
+    // options.treasurer: { oldBalance, donations } zum Ausfüllen des Kassenwart-Felds.
+    function buildCashClosingReceipt(c, dayClosings, productSales, options) {
+        const opts = options || {};
+        const mode = opts.mode || 'theke';
+        const rows = productSales || storedProductSales(c, dayClosings);
         const b = c.system_breakdown || {};
         const diff = parseFloat(c.difference) || 0;
         let diffNote = 'Kasse stimmt.';
@@ -324,6 +415,7 @@
 </style>
 </head>
 <body>
+    ${mode === 'treasurer' ? treasurerSheet(c, rows, dayClosings, opts.treasurer) : `
     <div class="head">
         <h1>${title}</h1>
         <img src="${location.origin}/Saarcade-Logo.png" alt="Saarcade e.V." onerror="this.style.display='none'">
@@ -371,27 +463,14 @@
         ${signRows}
     </table>
 
-    ${isShift ? '' : `
-    <div class="treasurer">
-        <h2>Eintragungen Kassenwart</h2>
-        <table>
-            <tr><td>Barkassenbestand alt</td><td class="field"></td></tr>
-            <tr><td>+ Einnahmen gem. o. a. Abrechnung</td><td class="field"></td></tr>
-            <tr class="sep"><td>= Barkassenbestand neu</td><td class="field"></td></tr>
-        </table>
-        <table class="treasurer-sign">
-            <tr>
-                <td><div class="line">Datum</div></td>
-                <td><div class="line">Unterschrift Kassenwart</div></td>
-            </tr>
-        </table>
-    </div>`}
+    ${(!isShift && mode === 'full') ? treasurerBox(c, rows, dayClosings, opts.treasurer) : ''}
 
     <div class="foot">
         Erfasst an der Kasse am ${created.toLocaleDateString('de-DE')} um ${created.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })} Uhr · Saarcade e.V. Thekensystem
     </div>
 
-    ${productSalesPage(c, productSales || storedProductSales(c, dayClosings), dayClosings)}
+    ${mode === 'full' ? productSalesPage(c, rows, dayClosings) : ''}
+    `}
 
     <script>window.onload = () => window.print();<\/script>
 </body>
@@ -399,14 +478,14 @@
     }
 
     // Schreibt den Beleg in ein (bereits geöffnetes) Fenster und startet den Druck
-    function writeCashClosingReceipt(win, closing, dayClosings, productSales) {
+    function writeCashClosingReceipt(win, closing, dayClosings, productSales, options) {
         win.document.open();
-        win.document.write(buildCashClosingReceipt(closing, dayClosings, productSales));
+        win.document.write(buildCashClosingReceipt(closing, dayClosings, productSales, options));
         win.document.close();
     }
 
     // Druckt den Beleg direkt aus der aktuellen Seite (unsichtbarer Rahmen, kein Pop-up nötig)
-    function printCashClosingReceipt(closing, dayClosings, productSales) {
+    function printCashClosingReceipt(closing, dayClosings, productSales, options) {
         let frame = document.getElementById('cashClosingPrintFrame');
         if (!frame) {
             frame = document.createElement('iframe');
@@ -414,10 +493,11 @@
             frame.style.cssText = 'position: fixed; right: 0; bottom: 0; width: 0; height: 0; border: 0;';
             document.body.appendChild(frame);
         }
-        writeCashClosingReceipt(frame.contentWindow, closing, dayClosings, productSales);
+        writeCashClosingReceipt(frame.contentWindow, closing, dayClosings, productSales, options);
     }
 
     window.summarizeProductSales = summarizeProductSales;
+    window.treasurerFigures = treasurerFigures;
     window.storedProductSales = storedProductSales;
     window.productScope = productScope;
     window.buildCashClosingReceipt = buildCashClosingReceipt;

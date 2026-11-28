@@ -7652,12 +7652,20 @@ async function printCashClosing(closingId) {
             }
         }
 
+        // Schichtwechsel: kompletter Beleg. Tagesabschluss: Kassenwart-Angaben abfragen und Variante wählen.
+        let options = { mode: 'full' };
+        if (c.closing_type !== 'shift') {
+            showLoading(false);
+            options = await askTreasurerData(c, dayClosings, productSales);
+            if (!options) return; // abgebrochen
+        }
+
         const win = window.open('', '_blank');
         if (win) {
-            writeCashClosingReceipt(win, c, dayClosings, productSales);
+            writeCashClosingReceipt(win, c, dayClosings, productSales, options);
         } else {
             // Pop-up blockiert (z. B. nach der Rückfrage): direkt über die Seite drucken
-            printCashClosingReceipt(c, dayClosings, productSales);
+            printCashClosingReceipt(c, dayClosings, productSales, options);
         }
     } catch (error) {
         console.error('Fehler beim Beleg:', error);
@@ -7665,6 +7673,87 @@ async function printCashClosing(closingId) {
     } finally {
         showLoading(false);
     }
+}
+
+// Fenster für den Kassenwart: Barkassenbestand alt + Spenden abfragen, Variante wählen.
+// Ergebnis: { mode: 'treasurer' | 'full', treasurer: { oldBalance, donations } } oder null (abgebrochen).
+const CC_LAST_BALANCE_KEY = 'saarcadeBarkasseBestandNeu';
+
+function askTreasurerData(c, dayClosings, productSales) {
+    return new Promise(resolve => {
+        const f = treasurerFigures(c, productSales, dayClosings);
+        const parse = v => {
+            let s = String(v || '').trim().replace(/[€\s]/g, '');
+            // "1.234,56" → 1234.56; "1234.56" bleibt
+            if (s.includes(',')) s = s.replace(/\./g, '').replace(',', '.');
+            const n = parseFloat(s);
+            return isNaN(n) ? null : Math.round(n * 100) / 100;
+        };
+        const fmt = n => n.toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+        let lastBalance = '';
+        try { lastBalance = localStorage.getItem(CC_LAST_BALANCE_KEY) || ''; } catch (e) { /* ohne Speicher */ }
+
+        const overlay = document.createElement('div');
+        overlay.style.cssText = 'position: fixed; inset: 0; background: rgba(0,0,0,0.5); z-index: 10000; display: flex; align-items: center; justify-content: center; padding: 16px;';
+        const row = (label, value) => `<tr><td style="padding: 3px 0;">${label}</td><td style="text-align: right; padding: 3px 0;">${value}</td></tr>`;
+        overlay.innerHTML = `
+            <div style="background: #fff; color: #1a202c; border-radius: 10px; padding: 20px; width: 100%; max-width: 460px; max-height: 100%; overflow-y: auto; box-sizing: border-box; box-shadow: 0 10px 30px rgba(0,0,0,0.3);">
+                <h3 style="margin: 0 0 4px;">🧾 Eintragungen Kassenwart</h3>
+                <p style="margin: 0 0 14px; color: #666; font-size: 0.9em;">BK-${c.id} · ${ccEscape(c.event_name)} · ${ccDate(c.closing_date)}</p>
+                <label style="display: block; font-weight: bold; margin-bottom: 4px;">Barkassenbestand alt (€)</label>
+                <input id="ccTreasurerOld" type="text" inputmode="decimal" value="${ccEscape(lastBalance)}" placeholder="z. B. 1234,56"
+                       style="width: 100%; padding: 8px; font-size: 1.1em; box-sizing: border-box; margin-bottom: 12px;">
+                <label style="display: block; font-weight: bold; margin-bottom: 4px;">Spenden / Trinkgeldkasse (€) – Konto 40500</label>
+                <input id="ccTreasurerDonations" type="text" inputmode="decimal" value="${fmt(f.surplus)}"
+                       style="width: 100%; padding: 8px; font-size: 1.1em; box-sizing: border-box;">
+                <p style="margin: 4px 0 12px; color: #666; font-size: 0.85em;">Vorbelegt mit dem Überschuss laut Abrechnung (${ccEuro(f.surplus)}).</p>
+                <table style="width: 100%; border-collapse: collapse; font-size: 0.95em; margin-bottom: 14px;">
+                    ${row('+ Einnahmen 19 % (Konto 44000)', ccEuro(f.cash[19]))}
+                    ${row('+ Einnahmen 7 % (Konto 43000)', ccEuro(f.cash[7]))}
+                    ${row('+ Einnahmen 0 % (Konto 37860)', ccEuro(f.cash[0]))}
+                    ${f.shortage ? row('− Fehlbetrag laut Abrechnung', '− ' + ccEuro(f.shortage)) : ''}
+                    <tr><td style="padding: 6px 0 0; border-top: 1px solid #000; font-weight: bold;">= Barkassenbestand neu</td>
+                        <td id="ccTreasurerNew" style="padding: 6px 0 0; border-top: 1px solid #000; text-align: right; font-weight: bold;">–</td></tr>
+                </table>
+                ${productSales ? '' : '<p style="color: #e53e3e; font-size: 0.9em;">Keine Produktdaten – die Einnahmen nach Steuersatz bleiben leer.</p>'}
+                <div style="display: flex; flex-wrap: wrap; gap: 8px;">
+                    <button type="button" class="btn btn-primary" data-mode="treasurer" style="flex: 1 1 100%;">📄 Kassenwart-Blatt drucken</button>
+                    <button type="button" class="btn btn-secondary" data-mode="full" style="flex: 1;">🧾 Kompletter Beleg</button>
+                    <button type="button" class="btn btn-secondary" data-mode="cancel" style="flex: 1;">Abbrechen</button>
+                </div>
+            </div>`;
+        document.body.appendChild(overlay);
+
+        const oldInput = overlay.querySelector('#ccTreasurerOld');
+        const donInput = overlay.querySelector('#ccTreasurerDonations');
+        const newCell = overlay.querySelector('#ccTreasurerNew');
+        const calcNew = () => {
+            const old = parse(oldInput.value);
+            const don = parse(donInput.value) ?? 0;
+            if (old === null || !productSales) return null;
+            return Math.round((old + f.cash[19] + f.cash[7] + f.cash[0] + don - f.shortage) * 100) / 100;
+        };
+        const refresh = () => { const n = calcNew(); newCell.textContent = n === null ? '–' : ccEuro(n); };
+        oldInput.addEventListener('input', refresh);
+        donInput.addEventListener('input', refresh);
+        refresh();
+        setTimeout(() => { oldInput.focus(); oldInput.select(); }, 50);
+
+        overlay.querySelectorAll('button[data-mode]').forEach(btn => btn.addEventListener('click', () => {
+            const mode = btn.dataset.mode;
+            overlay.remove();
+            if (mode === 'cancel') return resolve(null);
+            const newBalance = calcNew();
+            if (newBalance !== null) {
+                // Vorschlag für den Bestand alt beim nächsten Mal
+                try { localStorage.setItem(CC_LAST_BALANCE_KEY, fmt(newBalance)); } catch (e) { /* ohne Speicher */ }
+            }
+            resolve({
+                mode,
+                treasurer: { oldBalance: parse(oldInput.value), donations: parse(donInput.value) ?? 0 }
+            });
+        }));
+    });
 }
 
 // Buchungen des Barkeeper-Accounts im Zeitraum der Abrechnung(en) laden und je Produkt zusammenfassen

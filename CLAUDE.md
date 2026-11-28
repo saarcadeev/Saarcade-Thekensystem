@@ -65,4 +65,9 @@ Jochen ist kein Entwickler: Schritte für GitHub Desktop/Supabase konkret erklä
   alle Abrechnungen des Tages. Ältere Abrechnungen ohne Produktzeilen rechnet der Admin aus den Buchungen
   (`/api/transactions?user_id&since&until`). Steuersatz steht in `products.tax_rate` (19/7/0).
   Beim Drucken eines Tagesabschlusses fragt der Admin, ob der Barkeeper-Account abgerechnet werden soll.
+  Beleg-Varianten (`options.mode`): Kasse `theke` = nur Seite 1 ohne Kassenwart-Feld; Admin `treasurer` =
+  Kassenwart-Blatt (Feld ausgefüllt + Produkte, wird an den Thekenbeleg geheftet) oder `full`. Kassenwart-Feld:
+  Bestand alt + Einnahmen 19 % (Konto 44000) / 7 % (43000) / 0 % (37860), nur Bargeld (ohne mit Verzehrkarte
+  Bezahltes) + Spenden/Trinkgeldkasse (40500, vorbelegt mit Überschuss) − Fehlbetrag = Bestand neu.
+  Letzter „Bestand neu“ steht im localStorage des Admin-Browsers als Vorschlag.
 - In `kasse.html` steht am Ende des ersten `<style>` ein verirrtes `` `; `` – neue CSS-Regeln **davor** einfügen.
