@@ -3173,9 +3173,7 @@ function updateCartView() {
             <div style="font-size: 1.2em; font-weight: bold; letter-spacing: 1px; margin-bottom: 6px;">CHECKOUT</div>
             <div>Gesamt: ${total.toFixed(2)}€</div>
             <div style="font-size: 0.9em; margin-top: 6px;">Neuer Saldo: ${newBalance.toFixed(2)}€</div>
-            <div style="font-size: 0.8em; margin-top: 6px;">
-                ${isProcessing ? '⏳ Verarbeite...' : '📱 Scan CHECKOUT oder klick hier'}
-            </div>
+            ${isProcessing ? '<div style="font-size: 0.8em; margin-top: 6px;">⏳ Verarbeite...</div>' : ''}
         </div>
     `;
     cartTotalEl.style.display = 'block';
