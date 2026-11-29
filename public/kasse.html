@@ -1685,7 +1685,7 @@ const additionalCSS = `
            rechts die Unterschriften */
         #cashCountModal .modal-content {
             width: 98vw;
-            max-width: 1280px;
+            max-width: 1700px !important; /* darf breit werden (Jochen, 29.11.2026); überschreibt die 980px im HTML */
             margin: 1vh auto;
             max-height: 98vh;
         }
@@ -1721,7 +1721,7 @@ const additionalCSS = `
             font-size: 0.95em;
         }
         #cashCountModal .cc-layout {
-            grid-template-columns: minmax(0, 1fr) 230px 320px;
+            grid-template-columns: minmax(0, 1fr) 250px minmax(300px, 0.6fr);
             gap: 14px;
         }
         #cashCountModal .cc-names .form-group {
@@ -1758,11 +1758,15 @@ const additionalCSS = `
         #cashCountModal #ccCashRows tr,
         #cashCountModal #ccChangeRows tr {
             display: grid;
-            grid-template-columns: 58px 70px 1fr;
+            grid-template-columns: 50px 66px minmax(0, 1fr);
             align-items: center;
         }
         #cashCountModal .cc-table td {
-            padding: 2px 6px;
+            padding: 2px 4px;
+            white-space: nowrap; /* Summe nie umbrechen (z. B. „460,00 €“) */
+        }
+        #cashCountModal .cc-count {
+            width: 62px;
         }
         #cashCountModal .cc-table tfoot tr {
             display: flex;
