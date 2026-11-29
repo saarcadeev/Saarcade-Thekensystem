@@ -2137,9 +2137,7 @@ try {
                 <button type="button" class="btn btn-success" id="ccSaveBtn" onclick="saveCashCount(false)" style="flex: 2; padding: 12px;">
                     💾 Abrechnung speichern
                 </button>
-                <button type="button" class="btn" id="ccSavePrintBtn" onclick="saveCashCount(true)" style="flex: 2; padding: 12px; background: #e6007e; color: white;">
-                    🖨️ Abrechnung drucken und speichern
-                </button>
+                <!-- Kein Druck mehr an der Theke (29.11.2026): Werte kommen auf den Vordruck, Belege druckt der Kassenwart im Admin -->
             </div>
         </div>
     </div>
@@ -5393,6 +5391,8 @@ async function confirmCashCountSave() {
 
         showStatus(isShift ? '🔄 Zwischenabrechnung gespeichert – neue Schicht beginnt bei 0' : '🧾 Tagesabschluss gespeichert', 'success');
         closeCashCountModal();
+        // Werte für den Vordruck groß anzeigen
+        showClosingResultForForm(saved, result, isShift);
 
         // Neuer Stand für das grüne Feld (Schicht beginnt wieder bei 0)
         await loadCashClosingState();
@@ -5404,6 +5404,49 @@ async function confirmCashCountSave() {
     } finally {
         confirmBtn.disabled = false;
     }
+}
+
+// Nach dem Speichern: die Werte für den Vordruck an der Theke groß anzeigen (barkasse-vordruck.html)
+function showClosingResultForForm(saved, result, isShift) {
+    const round = (x) => Math.round(x * 100) / 100;
+    const opening = round(result.opening);
+    const endTotal = round(result.cash.total);
+    const soll = round(opening + ccSoll);
+    const diff = round(result.diff);
+    const diffColor = diff === 0 ? '#38a169' : (diff > 0 ? '#b7791f' : '#e53e3e');
+    const diffText = (diff > 0 ? '+' : '') + formatEuro(diff);
+    const diffNote = diff > 0 ? 'Überschuss → bitte in die Trinkgeldkasse'
+        : (diff < 0 ? 'Fehlbetrag' : 'Kasse stimmt');
+    const row = (label, value, style = '') => `
+        <tr>
+            <td style="padding: 10px 0; border-bottom: 1px solid #ddd;">${label}</td>
+            <td style="padding: 10px 0; border-bottom: 1px solid #ddd; text-align: right; font-weight: bold; ${style}">${value}</td>
+        </tr>`;
+
+    let overlay = document.getElementById('ccResultOverlay');
+    if (!overlay) {
+        overlay = document.createElement('div');
+        overlay.id = 'ccResultOverlay';
+        overlay.style.cssText = 'position: fixed; inset: 0; background: rgba(0,0,0,0.6); z-index: 20000; display: flex; align-items: center; justify-content: center; padding: 16px;';
+        document.body.appendChild(overlay);
+    }
+    overlay.innerHTML = `
+        <div style="background: #fff; color: #1a202c; border-radius: 12px; padding: 24px; width: 100%; max-width: 560px; max-height: 100%; overflow-y: auto; font-size: 1.25em;">
+            <div style="text-align: center; margin-bottom: 12px;">
+                <div style="color: #666; font-size: 0.8em;">Bitte auf den Vordruck übertragen</div>
+                <div style="font-size: 1.8em; font-weight: bold; color: #e6007e;">BK-${saved && saved.id ? saved.id : '?'}</div>
+                <div style="color: #666; font-size: 0.8em;">${isShift ? 'Schichtwechsel' : 'Tagesabschluss'}</div>
+            </div>
+            <table style="width: 100%; border-collapse: collapse;">
+                ${row('Anfangsbestand', formatEuro(opening))}
+                ${row('Endbestand (Kasse gezählt)', formatEuro(endTotal))}
+                ${row('Kassensoll', formatEuro(soll))}
+                ${row(`Abweichung<br><small style="color: #666; font-size: 0.7em;">${diffNote}</small>`, diffText, `color: ${diffColor}; font-size: 1.2em;`)}
+                ${isShift ? row('Übergabe an neue Schicht', formatEuro(result.extra)) : ''}
+            </table>
+            <button type="button" class="btn btn-success" onclick="document.getElementById('ccResultOverlay').remove()"
+                    style="width: 100%; margin-top: 18px; padding: 14px; font-size: 1em;">✓ Übertragen – fertig</button>
+        </div>`;
 }
 
 // ============ VERZEHRKARTEN-RÜCKGABE ============

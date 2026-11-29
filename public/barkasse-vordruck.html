@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Barkasse – Vordruck für die Theke</title>
+<!--
+    Vordruck zum Ausfüllen von Hand an der Theke (2 Stück pro A4-Seite, in der Mitte schneiden).
+    Die Zahlen für den Abschluss zeigt die Kasse nach dem Speichern der Abrechnung groß an.
+    Den Anfangsbestand (Standard 455 €) hier anpassen, falls er sich ändert.
+-->
+<style>
+    @page { size: A4; margin: 8mm; }
+    * { box-sizing: border-box; }
+    body { font-family: Arial, Helvetica, sans-serif; font-size: 10.5pt; color: #000; margin: 0; background: #fff; }
+    .toolbar { padding: 12px 16px; background: #f3f3f3; border-bottom: 1px solid #ccc; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+    .toolbar button { padding: 8px 16px; font-size: 1em; cursor: pointer; }
+    .sheet { width: 194mm; margin: 0 auto; }
+    .form { height: 136mm; padding: 4mm 2mm; display: flex; flex-direction: column; }
+    .cut { border-top: 1px dashed #777; margin: 2mm 0; text-align: center; font-size: 7.5pt; color: #777; line-height: 0; }
+    .cut span { background: #fff; padding: 0 6px; }
+    .head { display: flex; justify-content: space-between; align-items: center; border-bottom: 2px solid #000; padding-bottom: 2mm; margin-bottom: 1mm; }
+    .head h1 { font-size: 14pt; margin: 0; }
+    .head img { height: 26px; }
+    table { width: 100%; border-collapse: collapse; }
+    td { padding: 1.8mm 2mm 0.6mm 0; vertical-align: bottom; }
+    td.f { border-bottom: 1px solid #000; }
+    td.amount { width: 38mm; border-bottom: 1px solid #000; text-align: right; font-weight: bold; }
+    .meta td.label { width: 22mm; font-weight: bold; }
+    h2 { font-size: 10.5pt; margin: 2.5mm 0 0; padding: 0.8mm 2mm; background: #eee; }
+    .small { font-size: 8pt; color: #444; }
+    .box { display: inline-block; width: 3.5mm; height: 3.5mm; border: 1px solid #000; vertical-align: -0.5mm; margin-right: 1.5mm; }
+    .sign td { padding-top: 6mm; }
+    .sign tr + tr td { padding-top: 0.3mm; }
+    .sign td.f { width: 40%; }
+    .sum td { font-weight: bold; }
+    @media print { .toolbar { display: none; } }
+</style>
+</head>
+<body>
+    <div class="toolbar">
+        <button onclick="window.print()">🖨️ Drucken</button>
+        <span class="small">2 Vordrucke pro A4-Seite – in der Mitte durchschneiden. Mehr Exemplare: im Druckdialog die Anzahl der Kopien erhöhen.</span>
+    </div>
+
+    <div class="sheet" id="sheet"></div>
+
+<script>
+    const ANFANGSBESTAND = '455,00 €'; // Standard-Wechselgeld
+
+    const form = () => `
+    <div class="form">
+        <div class="head">
+            <h1>Barkasse – Übernahme und Abrechnung</h1>
+            <img src="/Saarcade-Logo.png" alt="Saarcade e.V." onerror="this.style.display='none'">
+        </div>
+        <table class="meta">
+            <tr>
+                <td class="label">Datum:</td><td class="f" style="width: 45mm;"></td>
+                <td class="label" style="padding-left: 4mm; width: 30mm;">Veranstaltung:</td><td class="f"></td>
+            </tr>
+            <tr>
+                <td class="label">Beleg-Nr.:</td><td class="f">BK-</td>
+                <td colspan="2" class="small" style="padding-left: 4mm;">wird nach dem Speichern der Abrechnung an der Kasse angezeigt</td>
+            </tr>
+        </table>
+
+        <h2>1. Übernahme der Kasse (Schichtbeginn)</h2>
+        <table>
+            <tr>
+                <td>Anfangsbestand (Wechselgeld) – bitte nachzählen, ggf. korrigieren</td>
+                <td class="amount">${ANFANGSBESTAND}</td>
+            </tr>
+            <tr>
+                <td class="small" style="padding-top: 1mm;">korrigierter Anfangsbestand (nur wenn abweichend)</td>
+                <td class="amount"></td>
+            </tr>
+        </table>
+        <table class="sign">
+            <tr><td style="width: 20%;">Übernommen von:</td><td class="f"></td><td style="width: 4%;"></td><td class="f"></td></tr>
+            <tr><td></td><td class="small">Name</td><td></td><td class="small">Unterschrift</td></tr>
+        </table>
+
+        <h2>2. Abrechnung (Schichtende) – Werte zeigt die Kasse nach dem Speichern an</h2>
+        <table>
+            <tr><td><span class="box"></span>Schichtwechsel &nbsp;&nbsp; <span class="box"></span>Tagesabschluss</td><td></td></tr>
+            <tr><td>Endbestand (Kasse gezählt)</td><td class="amount"></td></tr>
+            <tr><td>Kassensoll (Anfangsbestand + Einnahmen laut Kasse)</td><td class="amount"></td></tr>
+            <tr class="sum"><td>Abweichung (+/−) <span class="small" style="font-weight: normal;">– Überschuss in die Trinkgeldkasse</span></td><td class="amount"></td></tr>
+            <tr><td>nur bei Schichtwechsel: Übergabe an die neue Schicht</td><td class="amount"></td></tr>
+        </table>
+        <table class="sign">
+            <tr><td style="width: 20%;">Abgerechnet von:</td><td class="f"></td><td style="width: 4%;"></td><td class="f"></td></tr>
+            <tr><td></td><td class="small">Name</td><td></td><td class="small">Unterschrift</td></tr>
+        </table>
+    </div>`;
+
+    document.getElementById('sheet').innerHTML =
+        form() + '<div class="cut"><span>✂ hier schneiden</span></div>' + form();
+</script>
+</body>
+</html>

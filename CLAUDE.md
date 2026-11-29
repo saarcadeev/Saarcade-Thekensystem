@@ -70,4 +70,8 @@ Jochen ist kein Entwickler: Schritte für GitHub Desktop/Supabase konkret erklä
   Bestand alt + Einnahmen 19 % (Konto 44000) / 7 % (43000) / 0 % (37860), nur Bargeld (ohne mit Verzehrkarte
   Bezahltes) + Spenden/Trinkgeldkasse (40500, vorbelegt mit Überschuss) − Fehlbetrag = Bestand neu.
   Letzter „Bestand neu“ steht im localStorage des Admin-Browsers als Vorschlag.
+- Seit 29.11.2026 druckt die Kasse **keinen** Beleg mehr. An der Theke liegt ein Vordruck
+  (`public/barkasse-vordruck.html`, 2 × A5 pro A4, Anfangsbestand 455 € vorbelegt, im Admin „📝 Vordruck für die
+  Theke“). Nach dem Speichern zeigt die Kasse BK-Nr., Anfangsbestand, Endbestand, Kassensoll
+  (Anfangsbestand + Einnahmen laut Kasse) und Abweichung groß an (`showClosingResultForForm`). BK = Barkasse.
 - In `kasse.html` steht am Ende des ersten `<style>` ein verirrtes `` `; `` – neue CSS-Regeln **davor** einfügen.
