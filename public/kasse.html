@@ -2728,7 +2728,7 @@ function createProductCard(product) {
     }
     
     return `
-        <div class="product-card" onclick="addToCart(${product.id})" data-product-id="${product.id}">
+        <div class="product-card" onclick="productTap(${product.id})" style="touch-action: manipulation;" data-product-id="${product.id}">
             ${imageHtml}
             <div class="product-name">${product.name}</div>
             <div class="product-price">${price.toFixed(2)}€</div>
@@ -3052,7 +3052,7 @@ function updateProductsView() {
         }
         
         return `
-            <div class="product-card" onclick="addToCart(${product.id})" data-product-id="${product.id}">
+            <div class="product-card" onclick="productTap(${product.id})" style="touch-action: manipulation;" data-product-id="${product.id}">
                 ${imageHtml}
                 <div class="product-name">${product.name}</div>
                 <div class="product-price">${price.toFixed(2)}€</div>
@@ -3580,6 +3580,29 @@ if (!hologramNumber || hologramNumber.length !== 6 || !/^\d{6}$/.test(hologramNu
         }
         
         // ============ CART FUNCTIONS ============
+// Tippen auf ein Produkt. Doppeltipp (zweimal schnell auf dasselbe Produkt) = 1× in den Warenkorb + direkt Checkout.
+// Gilt für Mitglieder/Gäste in der Selbstbedienung, nicht für Barkeeper (die tippen oft schnell mehrere Stück).
+const DOUBLE_TAP_MS = 400;
+let lastProductTap = null;
+
+function productTap(productId) {
+    const now = Date.now();
+    const isDoubleTap = lastProductTap &&
+        lastProductTap.productId === productId &&
+        now - lastProductTap.time < DOUBLE_TAP_MS;
+
+    if (isDoubleTap && currentUser && currentUser.role !== 'bartender' &&
+        cart.some(item => item.productId === productId) && !isProcessing) {
+        lastProductTap = null;
+        showStatus('🛒 Doppeltipp – wird gebucht', 'loading');
+        checkout(); // der erste Tipp hat das Produkt schon in den Warenkorb gelegt
+        return;
+    }
+
+    lastProductTap = { productId, time: now };
+    addToCart(productId);
+}
+
 function addToCart(productId, fromBarcode = false) {
             if (!currentUser) {
                 showStatus('Bitte zuerst Benutzer auswählen', 'error');
