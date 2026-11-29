@@ -29,6 +29,9 @@ Jochen ist kein Entwickler: Schritte für GitHub Desktop/Supabase konkret erklä
   `%LOCALAPPDATA%\SaarcadeKasse`, **nicht** `--kiosk`, weil Edge-Kiosk InPrivate läuft und `kasseLogin`
   verlöre; `--kiosk-printing` für den Beleg ohne Dialog auf den UTAX), `Kassen-PC einrichten.bat` +
   `einrichten.ps1` (UTF-8 mit BOM lassen), `EINRICHTUNG-KASSEN-PC.md`. Wird nicht deployt.
+  **Tatsächlich läuft am Mini-PC Chrome** mit Neustart-Wächter: `kassen-pc/chrome/` (`kasse-waechter.ps1`
+  prüft alle 5 s, ob Chrome mit Profil `%LOCALAPPDATA%\SaarcadeKasseChrome` läuft, Protokoll `kasse-log.txt`,
+  `ANLEITUNG-CHROME.md`). Seit 29.11.2026 im Repo; das ältere Chrome-Skript davor lag nicht im Repo.
 - Das Highscore-System ist ein **eigenes Repo** `Saarcade-Highscore` (Ordner
   `Dokumente\GitHub\Saarcade-Highscore`, seit 03.11.2026) und gehört nicht hierher.
 
