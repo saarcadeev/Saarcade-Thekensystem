@@ -58,7 +58,10 @@ Jochen ist kein Entwickler: Schritte für GitHub Desktop/Supabase konkret erklä
   Anfangsbestand der Folgeschicht = `handover_total` der letzten Zwischenabrechnung des Tages; der
   Kassenabschluss vergleicht nur Buchungen seit der letzten Abrechnung (`since`). Das grüne Feld zeigt
   für Barkeeper Saldo minus `balance_at_closing` (Schichtsumme; liegt der Saldo darüber, wurde im Admin
-  abgerechnet → normaler Saldo). Überschuss → Trinkgeldkasse (wird vom Übergabebestand abgezogen).
+  abgerechnet → normaler Saldo). Überschuss bleibt seit 29.11.2026 in der Kasse und wird als Spende verbucht
+  (wird nicht mehr vom Übergabebestand abgezogen; ältere Schichtwechsel zeigt der Beleg weiter mit Abzug).
+  Soll-Ablauf: Überschuss **vor** dem Speichern in die Trinkgeldkasse umfüllen und Zählung korrigieren – die
+  Abschlussmaske und die Rückfrage vor dem Speichern erinnern daran; wird es vergessen, gilt es als Spende.
   Kein Abschöpfen beim Tagesabschluss – macht Jochen zu Hause. Wechselgeld-Tabelle = Anfangsbestand.
 - Beleg Seite 2 „Verkaufte Produkte“ (seit 28.11.2026): Kasse speichert je Abrechnung
   `system_breakdown.products` (Name, Menge, Betrag, `tax_rate`, mit Verzehrkarte bezahlt). Tagesabschluss =

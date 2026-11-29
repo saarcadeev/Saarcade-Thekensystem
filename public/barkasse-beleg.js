@@ -306,7 +306,7 @@
         const b = c.system_breakdown || {};
         const diff = parseFloat(c.difference) || 0;
         let diffNote = 'Kasse stimmt.';
-        if (diff > 0) diffNote = `Überschuss von ${euro(diff)} in die Trinkgeldkasse.`;
+        if (diff > 0) diffNote = `Überschuss von ${euro(diff)} – bleibt in der Kasse (Spende).`;
         if (diff < 0) diffNote = `Fehlbetrag von ${euro(-diff)}.`;
 
         const created = new Date(c.created_at);
@@ -336,14 +336,19 @@
                 : changeTable('Anfangsbestand', 'Anfangsbestand gesamt'));
 
         const revenueLabel = isShift ? 'Einnahmen dieser Schicht' : (fromShift ? 'Einnahmen letzte Schicht' : 'Tageseinnahmen');
-        // Überschuss kommt in die Trinkgeldkasse und ist nicht mehr in der Kasse
+        // Seit 29.11.2026 bleibt der Überschuss in der Kasse (Spende). Ältere Schichtwechsel haben ihn
+        // noch von der Übergabe abgezogen (Trinkgeldkasse) – nur dann die Zeile zeigen.
         const surplus = diff > 0 ? diff : 0;
-        const surplusRow = surplus ? `<tr><td>Überschuss in die Trinkgeldkasse</td><td class="num">− ${euro(surplus)}</td></tr>` : '';
+        const cashTotal = parseFloat(c.cash_total) || 0;
+        const storedHandover = (c.handover_total !== null && c.handover_total !== undefined) ? parseFloat(c.handover_total) : null;
+        const surplusDeducted = surplus > 0 && storedHandover !== null
+            && Math.abs(storedHandover - (cashTotal - withdrawal - surplus)) < 0.005;
+        const surplusRow = surplusDeducted ? `<tr><td>Überschuss in die Trinkgeldkasse</td><td class="num">− ${euro(surplus)}</td></tr>` : '';
         const extraRows = isShift
             ? `<tr><td colspan="2" style="height: 6px;"></td></tr>
         ${withdrawal ? `<tr><td>Entnahme</td><td class="num">− ${euro(withdrawal)}</td></tr>` : ''}
         ${surplusRow}
-        <tr class="sep"><td>Übergabe an neue Schicht</td><td class="num">${euro(c.handover_total ?? ((parseFloat(c.cash_total) || 0) - withdrawal - surplus))}</td></tr>`
+        <tr class="sep"><td>Übergabe an neue Schicht</td><td class="num">${euro(storedHandover !== null ? storedHandover : (cashTotal - withdrawal))}</td></tr>`
             : ''; // Tagesabschluss: Abschöpfen/Auffüllen des Wechselgelds erfolgt später zu Hause
 
         // Unterschriften vom Touchscreen (opts.signatures: { opening, closing, handover } je { name, image, time, note })

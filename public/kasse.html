@@ -1788,9 +1788,20 @@ const additionalCSS = `
             flex-direction: column;
             gap: 10px;
         }
-        #cashCountModal #ccMessage,
-        #cashCountModal #ccConfirm {
+        #cashCountModal #ccMessage {
             margin-top: 8px !important;
+        }
+        /* Rückfrage vor dem Speichern als Fenster mittig über der Maske (kein Scrollen) */
+        #cashCountModal #ccConfirm {
+            position: fixed;
+            left: 50%;
+            top: 50%;
+            transform: translate(-50%, -50%);
+            width: min(720px, 92vw);
+            margin: 0 !important;
+            z-index: 1500;
+            font-size: 1.1em;
+            box-shadow: 0 0 0 100vmax rgba(0, 0, 0, 0.45), 0 10px 30px rgba(0, 0, 0, 0.4);
         }
         #cashCountModal #ccButtons {
             margin-top: 8px !important;
@@ -5667,10 +5678,10 @@ function updateCashCount() {
         : (ccOpening ? (parseFloat(ccOpening.opening_total) || 0) : change.total);
     const revenue = round(cash.total - opening);
     const diff = round(revenue - ccSoll);
-    // Überschuss kommt laut Anleitung in die Trinkgeldkasse, ist also nicht mehr in der Kasse
-    const surplus = diff > 0 ? diff : 0;
+    // Überschuss bleibt seit 29.11.2026 in der Kasse und wird als Spende verbucht
+    // (früher: Trinkgeldkasse, wurde von der Übergabe abgezogen)
     // Schichtwechsel: Übergabebestand an die neue Schicht (beim Tagesabschluss nicht benötigt)
-    const extra = isShift ? round(cash.total - withdrawal - surplus) : 0;
+    const extra = isShift ? round(cash.total - withdrawal) : 0;
 
     document.getElementById('ccCashTotal').textContent = formatEuro(cash.total);
     document.getElementById('ccChangeTotal').textContent = formatEuro(change.total);
@@ -5683,7 +5694,6 @@ function updateCashCount() {
     document.getElementById('ccResSoll').textContent = formatEuro(ccSoll);
     const deductions = [];
     if (isShift && withdrawal) deductions.push(`Entnahme ${formatEuro(withdrawal)}`);
-    if (surplus) deductions.push(`Überschuss ${formatEuro(surplus)} → Trinkgeldkasse`);
     document.getElementById('ccResExtraLabel').innerHTML =
         `<strong>Übergabe an neue Schicht</strong>${deductions.length ? `<br><small>nach ${deductions.join(', ')}</small>` : ''}`;
     document.getElementById('ccResExtra').innerHTML = `<strong>${formatEuro(extra)}</strong>`;
@@ -5698,7 +5708,7 @@ function updateCashCount() {
     } else if (diff > 0) {
         hint.style.display = 'block';
         hint.style.background = '#fefcbf';
-        hint.innerHTML = `Überschuss von <strong>${formatEuro(diff)}</strong>: bitte in die Trinkgeldkasse geben.`;
+        hint.innerHTML = `Überschuss von <strong>${formatEuro(diff)}</strong>: bitte <strong>jetzt</strong> in die Trinkgeldkasse umfüllen und die Zählung korrigieren. Sonst bleibt er in der Kasse und wird als Spende verbucht.`;
     } else if (diff < 0) {
         hint.style.display = 'block';
         hint.style.background = '#fed7d7';
@@ -5756,7 +5766,12 @@ async function saveCashCount(withPrint = false) {
         ${isShift ? 'Einnahmen dieser Schicht' : (ccPrevShift ? 'Einnahmen letzte Schicht' : 'Tageseinnahmen')}: <strong>${formatEuro(result.revenue)}</strong> ·
         Laut Kasse: <strong>${formatEuro(ccSoll)}</strong> ·
         Differenz: <strong>${diffText}</strong>
-        ${isShift ? `<br>Übergabe an neue Schicht: <strong>${formatEuro(result.extra)}</strong>` : ''}`;
+        ${isShift ? `<br>Übergabe an neue Schicht: <strong>${formatEuro(result.extra)}</strong>` : ''}
+        ${result.diff > 0 ? `<div style="margin-top: 10px; padding: 10px; border-radius: 6px; background: #fefcbf; border: 2px solid #d69e2e;">
+            ⚠️ <strong>Überschuss von ${formatEuro(result.diff)} noch in der Kasse?</strong><br>
+            Zuerst in die Trinkgeldkasse umfüllen, dann „Zurück“ und die Zählung korrigieren.
+            Wird jetzt gespeichert, bleibt der Überschuss in der Kasse und wird als Spende verbucht.
+        </div>` : ''}`;
     document.getElementById('ccConfirmBtn').textContent = withPrint ? '🖨️ Ja, drucken und speichern' : '✓ Ja, speichern';
     document.getElementById('ccMessage').style.display = 'none';
     document.getElementById('ccButtons').style.display = 'none';
@@ -5877,7 +5892,7 @@ function showClosingResultForForm(saved, result, isShift) {
     const diff = round(result.diff);
     const diffColor = diff === 0 ? '#38a169' : (diff > 0 ? '#b7791f' : '#e53e3e');
     const diffText = (diff > 0 ? '+' : '') + formatEuro(diff);
-    const diffNote = diff > 0 ? 'Überschuss → bitte in die Trinkgeldkasse'
+    const diffNote = diff > 0 ? 'Überschuss – bleibt in der Kasse (Spende)'
         : (diff < 0 ? 'Fehlbetrag' : 'Kasse stimmt');
     const row = (label, value, style = '') => `
         <tr>
@@ -6722,6 +6737,6 @@ window.addEventListener('load', () => {
     </div>
 </div>
 
-<script src="/barkasse-beleg.js?v=20261129"></script>
+<script src="/barkasse-beleg.js?v=20261129b"></script>
 </body>
 </html>
