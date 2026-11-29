@@ -1960,6 +1960,9 @@ try {
                     <button class="btn" onclick="openCashClosingModal()" id="cashClosingBtn" style="background: #e6007e; color: white; display: none;">
                         📊 Kassenabschluss
                     </button>
+                    <button class="btn btn-secondary" onclick="undoCashOpening()" id="cashOpeningUndoBtn" style="display: none; padding: 8px 12px; font-size: 0.85em;">
+                        ↩️ Übernahme zurücknehmen
+                    </button>
                 </div>
             </div>
         </div>
@@ -5364,11 +5367,71 @@ function updateCashOpeningButton() {
         // kein Barkeeper oder Status noch nicht geladen
         btn.style.display = 'none';
         closingBtn.style.display = 'none';
+        updateCashOpeningUndoButton();
         return;
     }
     const opened = !!(ccCurrentOpening() || ccOpenShiftToday());
     btn.style.display = opened ? 'none' : 'block';
     closingBtn.style.display = opened ? 'block' : 'none';
+    updateCashOpeningUndoButton();
+}
+
+// Versehentliche Übernahme zurücknehmen (29.11.2026): nur eine Übernahme ohne Abrechnung,
+// nicht beim Schichtwechsel (der ist schon eine gespeicherte Abrechnung).
+// Sicherheitsabfrage: zweimal tippen.
+let coUndoArmedUntil = 0;
+let coUndoTimer = null;
+
+function updateCashOpeningUndoButton() {
+    const undoBtn = document.getElementById('cashOpeningUndoBtn');
+    if (!undoBtn) return;
+    const opening = (currentUser && currentUser.role === 'bartender') ? ccCurrentOpening() : null;
+    if (!opening) {
+        undoBtn.style.display = 'none';
+        coUndoArmedUntil = 0;
+        return;
+    }
+    undoBtn.style.display = 'block';
+    if (Date.now() < coUndoArmedUntil) return;
+    const time = new Date(opening.created_at).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
+    undoBtn.textContent = `↩️ Übernahme zurücknehmen (${time} Uhr)`;
+    undoBtn.style.background = '';
+    undoBtn.style.color = '';
+}
+
+async function undoCashOpening() {
+    const opening = ccCurrentOpening();
+    const undoBtn = document.getElementById('cashOpeningUndoBtn');
+    if (!opening || !undoBtn) return;
+
+    // Erster Tipp: nachfragen
+    if (Date.now() >= coUndoArmedUntil) {
+        coUndoArmedUntil = Date.now() + 5000;
+        undoBtn.textContent = `Wirklich? Übernahme von ${opening.opened_by_name || '?'} löschen – nochmal tippen`;
+        undoBtn.style.background = '#e53e3e';
+        undoBtn.style.color = 'white';
+        clearTimeout(coUndoTimer);
+        coUndoTimer = setTimeout(() => { coUndoArmedUntil = 0; updateCashOpeningUndoButton(); }, 5000);
+        return;
+    }
+
+    // Zweiter Tipp: löschen
+    clearTimeout(coUndoTimer);
+    coUndoArmedUntil = 0;
+    undoBtn.disabled = true;
+    undoBtn.textContent = '⏳ Wird zurückgenommen...';
+    try {
+        await apiCall(`/api/cash-openings/${opening.id}`, { method: 'DELETE' });
+        await loadCashClosingState();
+        updateUserInfo();
+        showStatus('↩️ Übernahme zurückgenommen – bitte neu „Kasse übernehmen“', 'success');
+    } catch (error) {
+        console.error('Übernahme zurücknehmen:', error);
+        showStatus('Fehler: ' + error.message, 'error');
+        updateCashOpeningUndoButton();
+    } finally {
+        undoBtn.disabled = false;
+    }
 }
 
 function openCashOpeningModal() {

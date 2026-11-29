@@ -82,5 +82,7 @@ Jochen ist kein Entwickler: Schritte für GitHub Desktop/Supabase konkret erklä
   Wechselgeld-Tabelle. Abschluss: Unterschrift Abrechnung (`closing_signature_id`), beim Schichtwechsel zusätzlich
   neue Schicht (`handover_signature_id`). Bilder liegen in `cash_signatures` (nicht in der Abrechnungsliste).
   Admin lädt sie beim Drucken (`loadCashClosingSignatures`). Papier-Vordruck bleibt Notlösung.
+  „Kasse übernehmen“ und „Kassenabschluss“ wechseln sich ab. „↩️ Übernahme zurücknehmen“ (zweimal tippen) löscht
+  eine Übernahme ohne Abrechnung (`DELETE /api/cash-openings/{id}`, RLS-Regel `sql/cash_openings_delete.sql`).
   `barkasse-beleg.js` wird mit `?v=Datum` eingebunden – bei Änderungen Version in kasse.html + admin.html erhöhen.
 - In `kasse.html` steht am Ende des ersten `<style>` ein verirrtes `` `; `` – neue CSS-Regeln **davor** einfügen.

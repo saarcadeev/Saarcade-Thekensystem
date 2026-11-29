@@ -2098,6 +2098,35 @@ if (pathParts[0] === 'cash-openings' && pathParts[1] && method === 'GET') {
     return res.status(200).json(data);
 }
 
+// DELETE /cash-openings/{id} - versehentliche Übernahme zurücknehmen (29.11.2026)
+// Nur solange noch keine Abrechnung darauf verweist. Braucht sql/cash_openings_delete.sql.
+if (pathParts[0] === 'cash-openings' && pathParts[1] && method === 'DELETE') {
+    const openingId = parseInt(pathParts[1]);
+    if (isNaN(openingId)) {
+        return res.status(400).json({ error: 'Ungültige ID' });
+    }
+    const { data: used, error: usedError } = await supabase
+        .from('cash_closings')
+        .select('id')
+        .eq('opening_id', openingId)
+        .limit(1);
+    if (usedError) throw usedError;
+    if (used && used.length) {
+        return res.status(409).json({ error: `Übernahme gehört schon zur Abrechnung BK-${used[0].id} und kann nicht mehr zurückgenommen werden` });
+    }
+    const { data, error } = await supabase
+        .from('cash_openings')
+        .delete()
+        .eq('id', openingId)
+        .select('id');
+    if (error) throw error;
+    if (!data || !data.length) {
+        // Ohne Lösch-Berechtigung (RLS) meldet Supabase keinen Fehler, löscht aber nichts
+        return res.status(403).json({ error: 'Übernahme konnte nicht gelöscht werden (Berechtigung fehlt? sql/cash_openings_delete.sql ausführen)' });
+    }
+    return res.status(200).json({ deleted: openingId });
+}
+
         // ============ SEPA ENDPUNKTE ============
         
         // GET /sepa-users - SEPA-fÃ¤hige Benutzer
