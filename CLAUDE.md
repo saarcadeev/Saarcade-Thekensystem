@@ -74,4 +74,10 @@ Jochen ist kein Entwickler: Schritte für GitHub Desktop/Supabase konkret erklä
   (`public/barkasse-vordruck.html`, 2 × A5 pro A4, Anfangsbestand 455 € vorbelegt, im Admin „📝 Vordruck für die
   Theke“). Nach dem Speichern zeigt die Kasse BK-Nr., Anfangsbestand, Endbestand, Kassensoll
   (Anfangsbestand + Einnahmen laut Kasse) und Abweichung groß an (`showClosingResultForForm`). BK = Barkasse.
+- Unterschriften auf dem Touchscreen (seit 29.11.2026, `sql/cash_signatures.sql`): „✍️ Kasse übernehmen“ legt
+  `cash_openings` an (Anfangsbestand, Name, Unterschrift) – liefert beim Abschluss den Anfangsbestand statt der
+  Wechselgeld-Tabelle. Abschluss: Unterschrift Abrechnung (`closing_signature_id`), beim Schichtwechsel zusätzlich
+  neue Schicht (`handover_signature_id`). Bilder liegen in `cash_signatures` (nicht in der Abrechnungsliste).
+  Admin lädt sie beim Drucken (`loadCashClosingSignatures`). Papier-Vordruck bleibt Notlösung.
+  `barkasse-beleg.js` wird mit `?v=Datum` eingebunden – bei Änderungen Version in kasse.html + admin.html erhöhen.
 - In `kasse.html` steht am Ende des ersten `<style>` ein verirrtes `` `; `` – neue CSS-Regeln **davor** einfügen.

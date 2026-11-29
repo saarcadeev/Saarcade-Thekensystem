@@ -745,7 +745,7 @@ body {
     </style>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
-<script src="/barkasse-beleg.js"></script>
+<script src="/barkasse-beleg.js?v=20261129"></script>
     
 </head>
 <body>
@@ -7655,6 +7655,9 @@ async function printCashClosing(closingId) {
             }
         }
 
+        // Unterschriften vom Touchscreen (Übernahme, Abrechnung, Übernahme neue Schicht)
+        const signatures = await loadCashClosingSignatures(c);
+
         // Schichtwechsel: kompletter Beleg. Tagesabschluss: Kassenwart-Angaben abfragen und Variante wählen.
         let options = { mode: 'full' };
         if (c.closing_type !== 'shift') {
@@ -7662,6 +7665,7 @@ async function printCashClosing(closingId) {
             options = await askTreasurerData(c, dayClosings, productSales);
             if (!options) return; // abgebrochen
         }
+        options.signatures = signatures;
 
         const win = window.open('', '_blank');
         if (win) {
@@ -7720,8 +7724,8 @@ function askTreasurerData(c, dayClosings, productSales) {
                 </table>
                 ${productSales ? '' : '<p style="color: #e53e3e; font-size: 0.9em;">Keine Produktdaten – die Einnahmen nach Steuersatz bleiben leer.</p>'}
                 <div style="display: flex; flex-wrap: wrap; gap: 8px;">
-                    <button type="button" class="btn btn-primary" data-mode="treasurer" style="flex: 1 1 100%;">📄 Kassenwart-Blatt drucken</button>
-                    <button type="button" class="btn btn-secondary" data-mode="full" style="flex: 1;">🧾 Kompletter Beleg</button>
+                    <button type="button" class="btn btn-primary" data-mode="full" style="flex: 1 1 100%;">🧾 Kompletter Beleg drucken</button>
+                    <button type="button" class="btn btn-secondary" data-mode="treasurer" style="flex: 1;">📄 Nur Kassenwart-Blatt</button>
                     <button type="button" class="btn btn-secondary" data-mode="cancel" style="flex: 1;">Abbrechen</button>
                 </div>
             </div>`;
@@ -7757,6 +7761,46 @@ function askTreasurerData(c, dayClosings, productSales) {
             });
         }));
     });
+}
+
+// Unterschriften für den Beleg laden: { opening, closing, handover } je { name, image, time, note }
+async function loadCashClosingSignatures(c) {
+    const result = {};
+    const when = iso => {
+        const d = new Date(iso);
+        return `${d.toLocaleDateString('de-DE')}, ${d.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })} Uhr`;
+    };
+    const fetchSig = async (id, extra = {}) => {
+        if (!id) return null;
+        try {
+            const s = await apiCall(`/api/cash-signatures/${id}`);
+            return { name: s.signer_name, image: s.image, time: when(s.created_at), ...extra };
+        } catch (e) {
+            console.warn('Unterschrift nicht geladen:', id, e);
+            return null;
+        }
+    };
+
+    result.closing = await fetchSig(c.closing_signature_id);
+    if (c.closing_type === 'shift') {
+        result.handover = await fetchSig(c.handover_signature_id);
+    } else if (c.opening_id) {
+        // Übernahme zu Schichtbeginn (mit Anfangsbestand)
+        try {
+            const o = await apiCall(`/api/cash-openings/${c.opening_id}`);
+            result.opening = await fetchSig(o.signature_id, { note: `Anfangsbestand ${ccEuro(o.opening_total)}` })
+                || { name: o.opened_by_name, time: when(o.created_at), note: `Anfangsbestand ${ccEuro(o.opening_total)}` };
+        } catch (e) {
+            console.warn('Übernahme nicht geladen:', e);
+        }
+    } else if (c.opening_source_id) {
+        // Übernahme beim Schichtwechsel: Unterschrift der neuen Schicht steht an der Zwischenabrechnung
+        const prev = allCashClosings.find(x => x.id === c.opening_source_id);
+        if (prev && prev.handover_signature_id) {
+            result.opening = await fetchSig(prev.handover_signature_id, { note: `Übernahme beim Schichtwechsel (BK-${prev.id})` });
+        }
+    }
+    return result;
 }
 
 // Buchungen des Barkeeper-Accounts im Zeitraum der Abrechnung(en) laden und je Produkt zusammenfassen

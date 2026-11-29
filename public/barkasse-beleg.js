@@ -346,26 +346,35 @@
         <tr class="sep"><td>Übergabe an neue Schicht</td><td class="num">${euro(c.handover_total ?? ((parseFloat(c.cash_total) || 0) - withdrawal - surplus))}</td></tr>`
             : ''; // Tagesabschluss: Abschöpfen/Auffüllen des Wechselgelds erfolgt später zu Hause
 
+        // Unterschriften vom Touchscreen (opts.signatures: { opening, closing, handover } je { name, image, time, note })
+        const sigs = opts.signatures || {};
+        const sigCell = sig => {
+            const img = sig && typeof sig.image === 'string' && sig.image.startsWith('data:image/png;base64,')
+                ? `<img src="${sig.image}" alt="Unterschrift" style="display: block; height: 42px; max-width: 100%;">` : '';
+            return `<td>${img}<div class="line">Unterschrift${sig && sig.time ? ` · ${escapeHtml(sig.time)}` : ''}</div></td>`;
+        };
+        const nameCell = (sig, fallback, width) => `
+            <td${width ? ` style="width: ${width};"` : ''}>${escapeHtml((sig && sig.name) || fallback || '')}${sig && sig.note ? `<div class="small">${escapeHtml(sig.note)}</div>` : ''}<div class="line">Name</div></td>`;
         const signRows = isShift
             ? `<tr>
             <td style="width: 25%;"><strong>Übergabe (alte Schicht)</strong></td>
-            <td style="width: 35%;">${escapeHtml(c.closing_name)}<div class="line">Name</div></td>
-            <td><div class="line">Unterschrift</div></td>
+            ${nameCell(sigs.closing, c.closing_name, '35%')}
+            ${sigCell(sigs.closing)}
         </tr>
         <tr>
             <td><strong>Übernahme (neue Schicht)</strong></td>
-            <td>${escapeHtml(c.handover_name || '')}<div class="line">Name</div></td>
-            <td><div class="line">Unterschrift</div></td>
+            ${nameCell(sigs.handover, c.handover_name)}
+            ${sigCell(sigs.handover)}
         </tr>`
             : `<tr>
             <td style="width: 25%;"><strong>Übernahme Kasse</strong></td>
-            <td style="width: 35%;">${escapeHtml(c.handover_name || '')}<div class="line">Name</div></td>
-            <td><div class="line">Unterschrift</div></td>
+            ${nameCell(sigs.opening, c.handover_name, '35%')}
+            ${sigCell(sigs.opening)}
         </tr>
         <tr>
             <td><strong>Abrechnung Kasse</strong></td>
-            <td>${escapeHtml(c.closing_name)}<div class="line">Name</div></td>
-            <td><div class="line">Unterschrift</div></td>
+            ${nameCell(sigs.closing, c.closing_name)}
+            ${sigCell(sigs.closing)}
         </tr>`;
 
         return `<!DOCTYPE html>

@@ -1930,9 +1930,24 @@ if (pathParts[0] === 'cash-closings' && pathParts[1] === 'state' && method === '
         .order('created_at', { ascending: true });
     if (todayError) throw todayError;
 
+    // Übernahmen der Kasse von heute (sql/cash_signatures.sql). Fehlt die Tabelle noch, geht es ohne.
+    let openings = [];
+    const { data: openingRows, error: openingError } = await supabase
+        .from('cash_openings')
+        .select('*')
+        .eq('bartender_user_id', bartenderId)
+        .eq('opening_date', date)
+        .order('created_at', { ascending: true });
+    if (openingError) {
+        console.warn('cash_openings nicht lesbar:', openingError.message);
+    } else {
+        openings = openingRows || [];
+    }
+
     return res.status(200).json({
         latest: (latestRows && latestRows[0]) || null,
-        today: today || []
+        today: today || [],
+        openings
     });
 }
 
@@ -1986,13 +2001,101 @@ if (path === '/cash-closings' && method === 'POST') {
             withdrawal: c.withdrawal || 0,
             handover_total: c.handover_total ?? null,
             balance_at_closing: c.balance_at_closing ?? null,
-            period_start: c.period_start || null
+            period_start: c.period_start || null,
+            // Übernahme + Unterschriften (sql/cash_signatures.sql); nur mitschicken, wenn vorhanden
+            ...(c.opening_id ? { opening_id: c.opening_id } : {}),
+            ...(c.closing_signature_id ? { closing_signature_id: c.closing_signature_id } : {}),
+            ...(c.handover_signature_id ? { handover_signature_id: c.handover_signature_id } : {})
         }])
         .select()
         .single();
 
     if (error) throw error;
     return res.status(201).json(data);
+}
+
+// POST /cash-signatures - Unterschrift vom Touchscreen speichern
+if (path === '/cash-signatures' && method === 'POST') {
+    const s = req.body || {};
+    const image = String(s.image || '');
+    const signerName = String(s.signer_name || '').trim();
+    const purpose = ['opening', 'closing', 'handover'].includes(s.purpose) ? s.purpose : null;
+
+    if (!signerName || !purpose) {
+        return res.status(400).json({ error: 'Name und Zweck der Unterschrift erforderlich' });
+    }
+    if (!image.startsWith('data:image/png;base64,') || image.length > 300000) {
+        return res.status(400).json({ error: 'Ungültige Unterschrift' });
+    }
+
+    const { data, error } = await supabase
+        .from('cash_signatures')
+        .insert([{ purpose, signer_name: signerName, image }])
+        .select('id, created_at, purpose, signer_name')
+        .single();
+
+    if (error) throw error;
+    return res.status(201).json(data);
+}
+
+// GET /cash-signatures/{id} - Unterschrift (mit Bild) für den Beleg
+if (pathParts[0] === 'cash-signatures' && pathParts[1] && method === 'GET') {
+    const signatureId = parseInt(pathParts[1]);
+    if (isNaN(signatureId)) {
+        return res.status(400).json({ error: 'Ungültige ID' });
+    }
+    const { data, error } = await supabase
+        .from('cash_signatures')
+        .select('*')
+        .eq('id', signatureId)
+        .single();
+
+    if (error) throw error;
+    return res.status(200).json(data);
+}
+
+// POST /cash-openings - Übernahme der Kasse (Anfangsbestand + Unterschrift)
+if (path === '/cash-openings' && method === 'POST') {
+    const o = req.body || {};
+    const openedBy = String(o.opened_by_name || '').trim();
+    const total = parseFloat(o.opening_total);
+
+    if (!openedBy || isNaN(total) || total < 0) {
+        return res.status(400).json({ error: 'Name und Anfangsbestand erforderlich' });
+    }
+
+    const { data, error } = await supabase
+        .from('cash_openings')
+        .insert([{
+            opening_date: o.opening_date,
+            bartender_user_id: o.bartender_user_id || null,
+            bartender_name: o.bartender_name || null,
+            event_name: o.event_name || null,
+            opening_total: Math.round(total * 100) / 100,
+            opened_by_name: openedBy,
+            signature_id: o.signature_id || null
+        }])
+        .select()
+        .single();
+
+    if (error) throw error;
+    return res.status(201).json(data);
+}
+
+// GET /cash-openings/{id} - Übernahme für den Beleg
+if (pathParts[0] === 'cash-openings' && pathParts[1] && method === 'GET') {
+    const openingId = parseInt(pathParts[1]);
+    if (isNaN(openingId)) {
+        return res.status(400).json({ error: 'Ungültige ID' });
+    }
+    const { data, error } = await supabase
+        .from('cash_openings')
+        .select('*')
+        .eq('id', openingId)
+        .single();
+
+    if (error) throw error;
+    return res.status(200).json(data);
 }
 
         // ============ SEPA ENDPUNKTE ============
