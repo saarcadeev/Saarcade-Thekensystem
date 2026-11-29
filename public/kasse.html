@@ -1632,6 +1632,170 @@ const additionalCSS = `
                 display: none;
             }
         }
+
+        /* ===== KOPFZEILE SCHLANK (29.11.2026): links nur ein schmales, hohes PIN-Feld ===== */
+        .header-main {
+            grid-template-columns: 54px 1fr 333px;
+        }
+        @media (max-width: 1400px) {
+            .header-main { grid-template-columns: 54px 1fr 303px; }
+        }
+        .header-left {
+            display: block;
+        }
+        .pin-tall-btn {
+            width: 100%;
+            height: 100%;
+            margin: 0;
+            padding: 0;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            gap: 2px;
+            font-size: 1.25em;
+            font-weight: 800;
+            line-height: 1;
+            border-radius: 8px;
+        }
+        .pin-tall-btn:hover {
+            transform: none;
+        }
+
+        /* Hinweis „Bitte zuerst Mitglied auswählen“ groß in der Mitte */
+        #noUserMessage {
+            padding: 60px 20px;
+        }
+        #noUserMessage div:first-child {
+            font-size: 5em;
+            margin-bottom: 16px;
+        }
+        #noUserMessage h3 {
+            font-size: 2.4em;
+            color: #4a5568;
+            margin: 0 0 12px;
+        }
+        #noUserMessage p {
+            font-size: 1.4em;
+            color: #718096;
+        }
+
+        /* ===== KASSENABSCHLUSS IM QUERFORMAT (29.11.2026): drei Spalten, möglichst ohne Scrollen =====
+           links Namen + Zähltabelle (Scheine | Münzen nebeneinander), Mitte Ziffernblock + Ergebnis,
+           rechts die Unterschriften */
+        #cashCountModal .modal-content {
+            width: 98vw;
+            max-width: 1280px;
+            margin: 1vh auto;
+            max-height: 98vh;
+        }
+        #cashCountModal .modal-header {
+            padding: 8px 16px;
+        }
+        #cashCountModal .modal-header h3 {
+            margin: 0;
+            font-size: 1.2em;
+        }
+        #cashCountModal .modal-body {
+            padding: 10px 16px 12px;
+        }
+        #cashCountModal .cc-top {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 12px;
+            margin-bottom: 8px;
+        }
+        #cashCountModal .cc-type {
+            margin: 0;
+            gap: 8px;
+        }
+        #cashCountModal .cc-type button {
+            padding: 6px 8px;
+            font-size: 1em;
+        }
+        #cashCountModal .cc-opening-info {
+            margin: 0;
+            padding: 6px 10px;
+            display: flex;
+            align-items: center;
+            font-size: 0.95em;
+        }
+        #cashCountModal .cc-layout {
+            grid-template-columns: minmax(0, 1fr) 230px 320px;
+            gap: 14px;
+        }
+        #cashCountModal .cc-names .form-group {
+            margin-bottom: 6px;
+        }
+        #cashCountModal .cc-names label {
+            margin-bottom: 2px;
+            font-size: 0.85em;
+        }
+        #cashCountModal .cc-text {
+            padding: 6px 8px;
+            font-size: 1em;
+        }
+        #cashCountModal .cc-title {
+            margin: 4px 0 4px;
+        }
+        #cashCountModal .cc-tables {
+            grid-template-columns: 1fr;
+            gap: 8px;
+        }
+        /* Zähltabelle zweispaltig: erst Scheine (7 Zeilen), daneben Münzen. Reihenfolge beim
+           „Weiter“-Tippen bleibt gleich, nur die Anordnung ändert sich. */
+        #cashCountModal .cc-table thead {
+            display: none;
+        }
+        #cashCountModal #ccCashRows,
+        #cashCountModal #ccChangeRows {
+            display: grid;
+            grid-auto-flow: column;
+            grid-template-rows: repeat(7, auto);
+            grid-template-columns: 1fr 1fr;
+            column-gap: 18px;
+        }
+        #cashCountModal #ccCashRows tr,
+        #cashCountModal #ccChangeRows tr {
+            display: grid;
+            grid-template-columns: 58px 70px 1fr;
+            align-items: center;
+        }
+        #cashCountModal .cc-table td {
+            padding: 2px 6px;
+        }
+        #cashCountModal .cc-table tfoot tr {
+            display: flex;
+            justify-content: space-between;
+        }
+        #cashCountModal .cc-count {
+            padding: 4px;
+        }
+        #cashCountModal .cc-side .btn {
+            padding: 10px !important;
+        }
+        #cashCountModal .cc-result {
+            margin-top: 10px;
+            padding: 8px 10px;
+            font-size: 0.95em;
+        }
+        #cashCountModal .cc-sigs {
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+        }
+        #cashCountModal #ccMessage,
+        #cashCountModal #ccConfirm {
+            margin-top: 8px !important;
+        }
+        #cashCountModal #ccButtons {
+            margin-top: 8px !important;
+        }
+        @media (max-width: 1000px) {
+            #cashCountModal .cc-layout { grid-template-columns: minmax(0, 1fr) 230px; }
+            #cashCountModal .cc-sigs { grid-column: 1 / -1; }
+            #cashCountModal .cc-top { grid-template-columns: 1fr; }
+        }
         `;
         
     </style>
@@ -1669,39 +1833,19 @@ try {
     
     <div class="container">
         <div class="header" style="position: relative;">
-            <!-- KOPFZEILE (10.11.2026): eine Zeile. Links zwei Spalten mit je drei Feldern
-                 (Ablauf 1-2-3 | PIN, Scanner-Modus, Kassierhilfe), Mitte Logo + Meldung + Eingabe,
-                 rechts das grüne Feld genau über dem Warenkorb. -->
+            <!-- KOPFZEILE (29.11.2026): links nur noch ein schmales PIN-Feld (P/I/N übereinander,
+                 so hoch wie die Kopfzeile), Mitte Logo + Meldung + Eingabe, rechts das grüne Feld
+                 genau über dem Warenkorb. Ablauf 1-2-3, Scanner-Modus und Kassierhilfe sind entfallen. -->
             <div class="header-main">
               <div class="header-left">
-                <div class="workflow-steps">
-                    <div class="workflow-step" id="step1">1️⃣ Mitglied</div>
-                    <div class="workflow-step" id="step2">2️⃣ Getränke</div>
-                    <div class="workflow-step" id="step3">3️⃣ Checkout</div>
-                </div>
+                <button class="btn pin-tall-btn" id="pinChangeBtn" onclick="openPinModal()" title="PIN ändern">
+                    <span>P</span><span>I</span><span>N</span>
+                </button>
 
-                <div class="header-tools">
-                        <div class="pin-button-container">
-                            <button class="btn" id="pinChangeBtn" onclick="openPinModal()" style="width: 100%; font-size: 0.8em;">
-                                🔐 PIN
-                            </button>
-                        </div>
-
-                        <div class="scanner-status" id="scannerStatus">
-                            🔍 Bereit für Barcode-Scanner
-                        </div>
-
-                        <!-- Kassierhilfe Toggle (nur für Barkeeper sichtbar) -->
-                        <div class="cash-helper-toggle" id="cashHelperToggle" style="position: relative; top: auto; right: auto;">
-                            <input type="checkbox" id="cashHelperCheckbox" onchange="toggleCashHelper()">
-                            <label for="cashHelperCheckbox">💰 Kassierhilfe</label>
-                        </div>
-
-                        <!-- Verzehrkarten Toggle (nur für Barkeeper sichtbar) -->
-                        <div class="cash-helper-toggle" id="voucherToggle" style="position: relative; top: auto; right: auto;">
-                            <input type="checkbox" id="voucherSystemCheckbox" onchange="toggleVoucherSystem()">
-                            <label for="voucherSystemCheckbox">🎫 Verzehrkarten</label>
-                        </div>
+                <!-- Verzehrkarten Toggle (war schon vorher unsichtbar, bleibt für die Einstellung erhalten) -->
+                <div class="cash-helper-toggle" id="voucherToggle" style="display: none;">
+                    <input type="checkbox" id="voucherSystemCheckbox" onchange="toggleVoucherSystem()">
+                    <label for="voucherSystemCheckbox">🎫 Verzehrkarten</label>
                 </div>
               </div>
 
@@ -1762,7 +1906,7 @@ try {
                     <div id="noUserMessage" style="display: none;">
                         <div>👤</div>
                         <h3>Bitte zuerst Mitglied auswählen</h3>
-                        <p>Mitgliedsausweis scannen</p>
+                        <p>Mitgliedsausweis scannen oder Namen oben eingeben</p>
                     </div>
                     
                     <div class="products-grid" id="productsGrid" style="display: none;">
@@ -1795,7 +1939,7 @@ try {
                    <button class="btn btn-success" onclick="openVoucherRefundModal()" id="refundBtn" style="display: none;">
                         🔙 Verzehrkarten-Rückgabe
                     </button>
-                    <button class="btn" onclick="openCashOpeningModal()" id="cashOpeningBtn" style="display: none;">
+                    <button class="btn" onclick="openCashOpeningModal()" id="cashOpeningBtn" style="display: none; background: #38a169; color: white;">
                         ✍️ Kasse übernehmen
                     </button>
                     <button class="btn" onclick="openCashClosingModal()" id="cashClosingBtn" style="background: #e6007e; color: white; display: none;">
@@ -2015,12 +2159,14 @@ try {
             <span class="close" onclick="closeCashCountModal()">&times;</span>
         </div>
         <div class="modal-body">
-            <!-- Art der Abrechnung -->
-            <div class="cc-type">
-                <button type="button" id="ccTypeShift" onclick="setCashCountType('shift')">🔄 Schichtwechsel<small>Zwischenabrechnung</small></button>
-                <button type="button" id="ccTypeFinal" onclick="setCashCountType('final')">🏁 Tagesabschluss<small>Endabrechnung</small></button>
+            <!-- Art der Abrechnung + Hinweis Anfangsbestand nebeneinander (Querformat, 29.11.2026) -->
+            <div class="cc-top">
+                <div class="cc-type">
+                    <button type="button" id="ccTypeShift" onclick="setCashCountType('shift')">🔄 Schichtwechsel<small>Zwischenabrechnung</small></button>
+                    <button type="button" id="ccTypeFinal" onclick="setCashCountType('final')">🏁 Tagesabschluss<small>Endabrechnung</small></button>
+                </div>
+                <div id="ccOpeningInfo" class="cc-opening-info" style="display: none;"></div>
             </div>
-            <div id="ccOpeningInfo" class="cc-opening-info" style="display: none;"></div>
 
             <div class="cc-layout">
                 <div>
@@ -2115,17 +2261,17 @@ try {
                         <div id="ccHint" style="display: none;"></div>
                     </div>
                 </div>
-            </div>
 
-            <!-- Unterschriften auf dem Touchscreen (29.11.2026) -->
-            <div style="display: flex; flex-wrap: wrap; gap: 15px; margin-top: 15px;">
-                <div style="flex: 1 1 320px;">
-                    <label id="ccSigClosingLabel" style="display: block; font-weight: bold; margin-bottom: 4px;">✍️ Unterschrift Abrechnung *</label>
-                    <div id="ccSigClosing"></div>
-                </div>
-                <div style="flex: 1 1 320px; display: none;" id="ccSigHandoverBlock">
-                    <label style="display: block; font-weight: bold; margin-bottom: 4px;">✍️ Unterschrift Übernahme (neue Schicht) *</label>
-                    <div id="ccSigHandover"></div>
+                <!-- Unterschriften auf dem Touchscreen (29.11.2026), rechte Spalte -->
+                <div class="cc-sigs">
+                    <div>
+                        <label id="ccSigClosingLabel" style="display: block; font-weight: bold; margin-bottom: 4px;">✍️ Unterschrift Abrechnung *</label>
+                        <div id="ccSigClosing"></div>
+                    </div>
+                    <div style="display: none;" id="ccSigHandoverBlock">
+                        <label style="display: block; font-weight: bold; margin-bottom: 4px;">✍️ Unterschrift Übernahme (neue Schicht) *</label>
+                        <div id="ccSigHandover"></div>
+                    </div>
                 </div>
             </div>
 
@@ -2436,24 +2582,26 @@ function getActiveInput() {
         }
 
         function updateScannerStatus() {
+            // Anzeige „Mitglied scannen / Getränke scannen“ ist seit 29.11.2026 entfallen,
+            // nur der Hinweis im Eingabefeld wechselt noch
             const statusEl = document.getElementById('scannerStatus');
             const inputEl = document.getElementById('barcodeInput');
-            
+
             switch(scannerMode) {
                 case 'user':
-                    statusEl.className = 'scanner-status user-mode';
-                    statusEl.textContent = '👤 MITGLIED SCANNEN';
+                    if (statusEl) { statusEl.className = 'scanner-status user-mode'; statusEl.textContent = '👤 MITGLIED SCANNEN'; }
                     inputEl.placeholder = 'Mitgliedsausweis scannen';
                     break;
                 case 'product':
-                    statusEl.className = 'scanner-status product-mode';
-                    statusEl.textContent = '🍺 GETRÄNKE SCANNEN';
+                    if (statusEl) { statusEl.className = 'scanner-status product-mode'; statusEl.textContent = '🍺 GETRÄNKE SCANNEN'; }
                     inputEl.placeholder = 'Getränke-Barcode oder CHECKOUT scannen...';
                     break;
             }
         }
 
 function updateWorkflowSteps() {
+    // Ablauf 1-2-3 in der Kopfzeile ist seit 29.11.2026 entfallen
+    if (!document.getElementById('step1')) return;
     // Alle Schritte auf inaktiv setzen
     document.getElementById('step1').textContent = '1️⃣ Mitglied';
     document.getElementById('step2').textContent = '2️⃣ Getränke';
@@ -2960,17 +3108,7 @@ window.debugImageDisplay = debugImageDisplay;
                 <div class="user-balance">${formatUserBalanceHtml()}</div>
             `;
             
-            // Kassierhilfe-Toggle ein/ausblenden
-           const cashHelperToggle = document.getElementById('cashHelperToggle');
-            const refundBtn = document.getElementById('refundBtn');
-            const cashClosingBtn = document.getElementById('cashClosingBtn');
-            if (currentUser.role === 'bartender') {
-                cashHelperToggle.classList.add('show');
-                if (cashClosingBtn) cashClosingBtn.style.display = 'block';
-            } else {
-                cashHelperToggle.classList.remove('show');
-                if (cashClosingBtn) cashClosingBtn.style.display = 'none';
-            }
+            // Kasse übernehmen / Kassenabschluss (wechseln sich ab, siehe updateCashOpeningButton)
             updateCashOpeningButton();
             applyVoucherVisibility();
         }
@@ -5201,27 +5339,21 @@ function ccOpenShiftToday() {
     return (latest && latest.closing_type === 'shift' && latest.closing_date === localDateString()) ? latest : null;
 }
 
+// „Kasse übernehmen“ und „Kassenabschluss“ wechseln sich ab (29.11.2026):
+// erst Übernahme (grün), danach nur noch der Abschluss. Wer übernommen hat, steht im Beleg.
 function updateCashOpeningButton() {
     const btn = document.getElementById('cashOpeningBtn');
-    if (!btn) return;
-    if (!currentUser || currentUser.role !== 'bartender') {
+    const closingBtn = document.getElementById('cashClosingBtn');
+    if (!btn || !closingBtn) return;
+    if (!currentUser || currentUser.role !== 'bartender' || ccState.loadedFor !== currentUser.id) {
+        // kein Barkeeper oder Status noch nicht geladen
         btn.style.display = 'none';
+        closingBtn.style.display = 'none';
         return;
     }
-    btn.style.display = 'block';
-    const opening = ccCurrentOpening();
-    const shift = ccOpenShiftToday();
-    if (opening || shift) {
-        const time = new Date((opening || shift).created_at).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
-        const name = opening ? opening.opened_by_name : (shift.handover_name || '');
-        btn.innerHTML = `✅ Kasse übernommen (${time} Uhr${name ? ', ' + name : ''})`;
-        btn.style.background = '#c6f6d5';
-        btn.style.color = '#22543d';
-    } else {
-        btn.innerHTML = '✍️ Kasse übernehmen – noch offen!';
-        btn.style.background = '#f6e05e';
-        btn.style.color = '#1a202c';
-    }
+    const opened = !!(ccCurrentOpening() || ccOpenShiftToday());
+    btn.style.display = opened ? 'none' : 'block';
+    closingBtn.style.display = opened ? 'block' : 'none';
 }
 
 function openCashOpeningModal() {
