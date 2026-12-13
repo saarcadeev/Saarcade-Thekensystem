@@ -2114,6 +2114,25 @@ if (pathParts[0] === 'cash-openings' && pathParts[1] && method === 'DELETE') {
     if (used && used.length) {
         return res.status(409).json({ error: `Übernahme gehört schon zur Abrechnung BK-${used[0].id} und kann nicht mehr zurückgenommen werden` });
     }
+    // Nach der ersten Buchung auf dem Barkeeper-Konto ist die Übernahme „in Gebrauch“ (13.12.2026)
+    const { data: opening, error: openingError } = await supabase
+        .from('cash_openings')
+        .select('id, created_at, bartender_user_id')
+        .eq('id', openingId)
+        .single();
+    if (openingError) throw openingError;
+    if (opening && opening.bartender_user_id) {
+        const { data: sales, error: salesError } = await supabase
+            .from('transactions')
+            .select('id')
+            .eq('user_id', opening.bartender_user_id)
+            .gt('created_at', opening.created_at)
+            .limit(1);
+        if (salesError) throw salesError;
+        if (sales && sales.length) {
+            return res.status(409).json({ error: 'Seit der Übernahme wurde schon gebucht – Übernahme kann nicht mehr zurückgenommen werden' });
+        }
+    }
     const { data, error } = await supabase
         .from('cash_openings')
         .delete()

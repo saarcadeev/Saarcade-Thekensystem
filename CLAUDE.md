@@ -87,5 +87,8 @@ Jochen ist kein Entwickler: Schritte für GitHub Desktop/Supabase konkret erklä
   Admin lädt sie beim Drucken (`loadCashClosingSignatures`). Papier-Vordruck bleibt Notlösung.
   „Kasse übernehmen“ und „Kassenabschluss“ wechseln sich ab. „↩️ Übernahme zurücknehmen“ (zweimal tippen) löscht
   eine Übernahme ohne Abrechnung (`DELETE /api/cash-openings/{id}`, RLS-Regel `sql/cash_openings_delete.sql`).
+  Der Knopf ist nur eine Notbremse: sichtbar höchstens 10 Minuten nach der Übernahme und nur bis zur ersten Buchung
+  (Kasse merkt sich das in `localStorage.cashOpeningUsed`, die API prüft zusätzlich Buchungen seit der Übernahme).
+  Bei der Übernahme reicht ein Name (kein Vor- und Nachname nötig).
   `barkasse-beleg.js` wird mit `?v=Datum` eingebunden – bei Änderungen Version in kasse.html + admin.html erhöhen.
 - In `kasse.html` steht am Ende des ersten `<style>` ein verirrtes `` `; `` – neue CSS-Regeln **davor** einfügen.

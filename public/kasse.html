@@ -2358,7 +2358,7 @@ try {
                 <small style="color: #666;">Standard: 455,00 € Wechselgeld. Nur ändern, wenn anders gezählt.</small>
             </div>
             <div class="form-group">
-                <label>Übernommen von (Vor- und Nachname) *</label>
+                <label>Übernommen von (Name) *</label>
                 <input type="text" id="coName" class="cc-text" inputmode="none" autocomplete="off" onclick="openKeyboardFor(this)">
             </div>
             <label style="display: block; font-weight: bold; margin-bottom: 4px;">✍️ Unterschrift *</label>
@@ -2928,7 +2928,10 @@ async function loadProducts() {
                     responseValid: !!(transaction && transaction.transactions && transaction.newBalance !== undefined),
                     transactionIds: transaction?.transactions?.map(t => t.id)
                 });
-                
+
+                // Nach der ersten Buchung kein „Übernahme zurücknehmen“ mehr
+                markSaleAfterCashOpening();
+
                 return transaction;
             } catch (error) {
                 console.error('❌ Transaktion fehlgeschlagen:', error);
@@ -5381,16 +5384,38 @@ function updateCashOpeningButton() {
 // Sicherheitsabfrage: zweimal tippen.
 let coUndoArmedUntil = 0;
 let coUndoTimer = null;
+let coUndoHideTimer = null;
+// Nur als Notbremse direkt nach einer versehentlichen Übernahme (13.12.2026):
+// sichtbar höchstens 10 Minuten und nur, solange noch nichts gebucht wurde.
+const CO_UNDO_WINDOW_MS = 10 * 60 * 1000;
+const CO_UNDO_USED_KEY = 'cashOpeningUsed';
+
+function cashOpeningHasSales(opening) {
+    try { return localStorage.getItem(CO_UNDO_USED_KEY) === String(opening.id); } catch (e) { return false; }
+}
+
+// Wird nach jeder erfolgreichen Buchung aufgerufen (createTransaction)
+function markSaleAfterCashOpening() {
+    if (!currentUser || currentUser.role !== 'bartender') return;
+    const opening = ccCurrentOpening();
+    if (!opening) return;
+    try { localStorage.setItem(CO_UNDO_USED_KEY, String(opening.id)); } catch (e) {}
+    updateCashOpeningUndoButton();
+}
 
 function updateCashOpeningUndoButton() {
     const undoBtn = document.getElementById('cashOpeningUndoBtn');
     if (!undoBtn) return;
     const opening = (currentUser && currentUser.role === 'bartender') ? ccCurrentOpening() : null;
-    if (!opening) {
+    const age = opening ? Date.now() - new Date(opening.created_at).getTime() : Infinity;
+    clearTimeout(coUndoHideTimer);
+    if (!opening || age > CO_UNDO_WINDOW_MS || cashOpeningHasSales(opening)) {
         undoBtn.style.display = 'none';
         coUndoArmedUntil = 0;
         return;
     }
+    // nach Ablauf der 10 Minuten von selbst ausblenden
+    coUndoHideTimer = setTimeout(updateCashOpeningUndoButton, CO_UNDO_WINDOW_MS - age + 500);
     undoBtn.style.display = 'block';
     if (Date.now() < coUndoArmedUntil) return;
     const time = new Date(opening.created_at).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
@@ -5488,7 +5513,7 @@ async function saveCashOpening() {
 
     if (!eventName) return fail('Bitte Veranstaltung eintragen.');
     if (amount === null || amount < 0) return fail('Bitte den Anfangsbestand eintragen.');
-    if (name.length < 3 || !name.includes(' ')) return fail('Bitte Vor- und Nachnamen ausschreiben.');
+    if (name.length < 2) return fail('Bitte Namen eintragen.');
     if (coSigPad.isEmpty()) return fail('Bitte im Feld unterschreiben.');
 
     const btn = document.getElementById('coSaveBtn');
