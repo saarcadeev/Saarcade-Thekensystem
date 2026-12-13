@@ -180,6 +180,107 @@ async function fetchAllRows(buildQuery) {
     return all;
 }
 
+// ============ ANMELDE-SCHLÜSSEL FÜR KASSE/ADMIN (13.12.2026) ============
+// Beim Login bekommt der Browser einen signierten Schlüssel (HMAC). Nur damit dürfen pretix-Gutscheine
+// geprüft, eingelöst und zurückgebucht werden. Geheimnis: KASSE_SECRET oder – falls nicht gesetzt –
+// abgeleitet aus PRETIX_TOKEN (wird PRETIX_TOKEN getauscht, müssen sich Kasse/Admin neu anmelden).
+const crypto = require('crypto');
+const AUTH_TOKEN_DAYS = 400;
+
+function authSecret() {
+    if (process.env.KASSE_SECRET) return process.env.KASSE_SECRET;
+    if (process.env.PRETIX_TOKEN) return crypto.createHash('sha256').update('saarcade-kasse:' + process.env.PRETIX_TOKEN).digest('hex');
+    return null;
+}
+
+function createAuthToken(userId, role) {
+    const secret = authSecret();
+    if (!secret) return null;
+    const payload = Buffer.from(JSON.stringify({ u: userId, r: role, x: Math.floor(Date.now() / 1000) + AUTH_TOKEN_DAYS * 86400 })).toString('base64url');
+    const sig = crypto.createHmac('sha256', secret).update(payload).digest('base64url');
+    return `${payload}.${sig}`;
+}
+
+// liefert { u, r } oder null
+function readAuthToken(req, roles) {
+    const secret = authSecret();
+    const header = req.headers && (req.headers.authorization || req.headers.Authorization);
+    if (!secret || !header || !header.startsWith('Bearer ')) return null;
+    const [payload, sig] = header.slice(7).trim().split('.');
+    if (!payload || !sig) return null;
+    const expected = crypto.createHmac('sha256', secret).update(payload).digest('base64url');
+    const a = Buffer.from(sig), b = Buffer.from(expected);
+    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
+    try {
+        const data = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
+        if (!data.x || data.x < Date.now() / 1000) return null;
+        if (roles && !roles.includes(data.r)) return null;
+        return data;
+    } catch (e) {
+        return null;
+    }
+}
+
+// ============ PRETIX-GUTSCHEINE (13.12.2026) ============
+// Vercel-Umgebungsvariablen: PRETIX_TOKEN (Pflicht, Team-Token nur mit Recht "Wertgutscheine"),
+// optional PRETIX_URL (Standard https://www.pinballevents.de) und PRETIX_ORGANIZER (Standard saarcade).
+function normalizeGiftcardCode(code) {
+    return String(code || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+}
+
+async function pretixGiftcards(method, suffix, body) {
+    const base = (process.env.PRETIX_URL || 'https://www.pinballevents.de').replace(/\/+$/, '');
+    const organizer = process.env.PRETIX_ORGANIZER || 'saarcade';
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 10000);
+    try {
+        const response = await fetch(`${base}/api/v1/organizers/${encodeURIComponent(organizer)}/giftcards/${suffix}`, {
+            method,
+            headers: {
+                'Authorization': `Token ${process.env.PRETIX_TOKEN}`,
+                'Content-Type': 'application/json',
+                'Accept': 'application/json'
+            },
+            body: body ? JSON.stringify(body) : undefined,
+            signal: controller.signal
+        });
+        let data = null;
+        try { data = await response.json(); } catch (e) { data = null; }
+        return { status: response.status, ok: response.ok, data };
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
+// Gutschein über den Code suchen; liefert { card } oder { error, status }
+async function findGiftcard(code) {
+    const secret = normalizeGiftcardCode(code);
+    if (secret.length < 6) return { status: 400, error: 'Bitte den Gutschein-Code vollständig eingeben' };
+    const r = await pretixGiftcards('GET', `?secret=${encodeURIComponent(secret)}`);
+    if (r.status === 401 || r.status === 403) return { status: 502, error: 'pretix verweigert den Zugriff – Token in Vercel prüfen' };
+    if (!r.ok) return { status: 502, error: `pretix antwortet nicht richtig (HTTP ${r.status})` };
+    const results = (r.data && r.data.results) || [];
+    const card = results.find(c => normalizeGiftcardCode(c.secret) === secret);
+    if (!card) return { status: 404, error: 'Gutschein nicht gefunden – Code bitte prüfen' };
+    return { card };
+}
+
+function giftcardInfo(card) {
+    const expired = !!(card.expires && new Date(card.expires) < new Date());
+    const secret = normalizeGiftcardCode(card.secret);
+    return {
+        id: card.id,
+        value: parseFloat(card.value) || 0,
+        currency: card.currency,
+        expires: card.expires || null,
+        expired,
+        testmode: !!card.testmode,
+        codeHint: secret.slice(-4)
+    };
+}
+
+const toCents = v => Math.round((parseFloat(v) || 0) * 100);
+
 // Haupthandler fÃ¼r alle API-Requests
 module.exports = async (req, res) => {
     // CORS Preflight
@@ -244,7 +345,9 @@ module.exports = async (req, res) => {
                         id: loginResult.user_id,
                         username: loginResult.username,
                         role: loginResult.role
-                    }
+                    },
+                    // Anmelde-Schlüssel für geschützte Funktionen (pretix-Gutscheine)
+                    token: createAuthToken(loginResult.user_id, loginResult.role)
                 });
 
             } catch (error) {
@@ -930,9 +1033,138 @@ if (path === '/transactions' && method === 'GET') {
     });
         }
 
+        // ============ PRETIX-GUTSCHEINE ============
+        // POST /pretix/giftcard { code } – Guthaben prüfen (nur angemeldete Kasse/Admin)
+        if (path === '/pretix/giftcard' && method === 'POST') {
+            if (!process.env.PRETIX_TOKEN) return res.status(503).json({ error: 'pretix ist noch nicht eingerichtet (PRETIX_TOKEN fehlt in Vercel)' });
+            if (!readAuthToken(req, ['bartender', 'admin'])) return res.status(401).json({ error: 'Kasse bitte einmal abmelden und neu anmelden (Anmelde-Schlüssel fehlt)', needLogin: true });
+            try {
+                const found = await findGiftcard(req.body && req.body.code);
+                if (found.error) return res.status(found.status).json({ error: found.error });
+                return res.status(200).json(giftcardInfo(found.card));
+            } catch (error) {
+                console.error('pretix lookup failed:', error);
+                return res.status(502).json({ error: 'pretix nicht erreichbar – Internet prüfen' });
+            }
+        }
+
+        // POST /pretix/redeem { code, giftcardId, expectedAmount, userId, userName, items }
+        // Bucht den Gutscheinanteil in pretix ab und speichert danach die Buchung (Zahlungsart 'pretix').
+        // Schlägt das Speichern fehl, wird der Betrag in pretix sofort zurückgebucht.
+        if (path === '/pretix/redeem' && method === 'POST') {
+            if (!process.env.PRETIX_TOKEN) return res.status(503).json({ error: 'pretix ist noch nicht eingerichtet (PRETIX_TOKEN fehlt in Vercel)' });
+            const auth = readAuthToken(req, ['bartender', 'admin']);
+            if (!auth) return res.status(401).json({ error: 'Kasse bitte einmal abmelden und neu anmelden (Anmelde-Schlüssel fehlt)', needLogin: true });
+
+            const body = req.body || {};
+            const items = Array.isArray(body.items) ? body.items : [];
+            if (!body.userId || !items.length) return res.status(400).json({ error: 'Ungültige Buchungsdaten' });
+            const totalCents = items.reduce((s, it) => s + toCents(it.total), 0);
+            if (totalCents <= 0) return res.status(400).json({ error: 'Betrag muss größer als 0 sein' });
+
+            let card;
+            try {
+                const found = await findGiftcard(body.code);
+                if (found.error) return res.status(found.status).json({ error: found.error });
+                card = found.card;
+            } catch (error) {
+                console.error('pretix lookup failed:', error);
+                return res.status(502).json({ error: 'pretix nicht erreichbar – Internet prüfen' });
+            }
+            const info = giftcardInfo(card);
+            if (body.giftcardId && Number(body.giftcardId) !== Number(info.id)) return res.status(409).json({ error: 'Gutschein passt nicht zum geprüften Code – bitte neu prüfen' });
+            if (info.expired) return res.status(409).json({ error: 'Gutschein ist abgelaufen' });
+            if (info.currency && info.currency !== 'EUR') return res.status(409).json({ error: `Gutschein ist nicht in Euro (${info.currency})` });
+            const valueCents = toCents(info.value);
+            if (valueCents <= 0) return res.status(409).json({ error: 'Auf dem Gutschein ist kein Guthaben mehr' });
+            const amountCents = Math.min(valueCents, totalCents);
+            if (body.expectedAmount !== undefined && toCents(body.expectedAmount) !== amountCents) {
+                return res.status(409).json({ error: 'Das Guthaben hat sich inzwischen geändert – bitte Gutschein neu prüfen' });
+            }
+
+            const ref = crypto.randomUUID();
+            const amount = (amountCents / 100).toFixed(2);
+            const itemCount = items.reduce((s, it) => s + (parseInt(it.quantity, 10) || 1), 0);
+
+            // 1. In pretix abbuchen
+            let transact;
+            try {
+                transact = await pretixGiftcards('POST', `${info.id}/transact/`, {
+                    value: `-${amount}`,
+                    text: `Saarcade Theke: ${itemCount} Artikel, ${(totalCents / 100).toFixed(2)} EUR (Ref ${ref.slice(0, 8)})`
+                });
+            } catch (error) {
+                console.error('pretix transact failed:', error);
+                return res.status(502).json({ error: 'pretix nicht erreichbar – nichts abgebucht, bitte erneut versuchen oder bar kassieren' });
+            }
+            if (transact.status === 409) return res.status(409).json({ error: 'Guthaben reicht nicht (mehr) – bitte Gutschein neu prüfen' });
+            if (!transact.ok) {
+                console.error('pretix transact error:', transact.status, transact.data);
+                return res.status(502).json({ error: `pretix hat die Abbuchung abgelehnt (HTTP ${transact.status}) – nichts abgebucht` });
+            }
+
+            // 2. Gutscheinanteil auf die Artikel verteilen (der Reihe nach) und Buchung speichern
+            let rest = amountCents;
+            const rpcItems = items.map(it => {
+                const share = Math.min(rest, Math.max(toCents(it.total), 0));
+                rest -= share;
+                return {
+                    productId: it.productId,
+                    productName: it.productName,
+                    quantity: it.quantity,
+                    price: it.price,
+                    total: it.total,
+                    pretixAmount: share / 100,
+                    pretixGiftcardId: info.id,
+                    pretixCodeHint: info.codeHint,
+                    pretixRef: ref
+                };
+            });
+            const { data, error } = await supabase.rpc('create_transaction_atomic', {
+                p_user_id: body.userId,
+                p_user_name: body.userName,
+                p_items: rpcItems,
+                p_payment_method: 'pretix',
+                p_retried: false,
+                p_original_timestamp: null
+            });
+            if (error || !data || !Array.isArray(data.transactions) || !data.transactions.length) {
+                console.error('pretix booking failed, rolling back:', error);
+                let rolledBack = false;
+                try {
+                    const back = await pretixGiftcards('POST', `${info.id}/transact/`, {
+                        value: amount,
+                        text: `Storno Saarcade Theke (Ref ${ref.slice(0, 8)}): Buchung fehlgeschlagen`
+                    });
+                    rolledBack = back.ok;
+                } catch (e) { rolledBack = false; }
+                return res.status(500).json({
+                    error: rolledBack
+                        ? 'Buchung konnte nicht gespeichert werden – der Gutschein wurde wieder gutgeschrieben. Bitte erneut versuchen.'
+                        : `Buchung fehlgeschlagen UND Rückbuchung in pretix fehlgeschlagen: ${amount} € müssen in pretix von Hand gutgeschrieben werden (Gutschein …${info.codeHint}).`
+                });
+            }
+
+            const remaining = transact.data && transact.data.value !== undefined ? parseFloat(transact.data.value) : (valueCents - amountCents) / 100;
+            return res.status(201).json({
+                ...data,
+                pretixAmount: amountCents / 100,
+                cashAmount: (totalCents - amountCents) / 100,
+                remainingValue: remaining,
+                testmode: info.testmode,
+                codeHint: info.codeHint,
+                ref
+            });
+        }
+
         // POST /transactions - Neue Transaktion erstellen
         if (path === '/transactions' && method === 'POST') {
             const transactionData = req.body;
+
+            // pretix-Gutscheine nur über /pretix/redeem (dort wird zuerst in pretix abgebucht)
+            if (transactionData && transactionData.paymentMethod === 'pretix') {
+                return res.status(400).json({ error: 'pretix-Zahlungen nur über /api/pretix/redeem' });
+            }
             
             console.log('📝 Transaction request:', {
                 userId: transactionData.userId,
@@ -1045,6 +1277,24 @@ if (path === '/transactions' && method === 'GET') {
                 return res.status(400).json({ error: 'Transaktion ist bereits storniert' });
             }
 
+            // pretix-Gutschein: Anteil zuerst in pretix zurückbuchen (nur mit Anmelde-Schlüssel)
+            const pretixShare = transaction.payment_method === 'pretix' ? (parseFloat(transaction.pretix_amount) || 0) : 0;
+            if (pretixShare > 0) {
+                if (!process.env.PRETIX_TOKEN) return res.status(503).json({ error: 'pretix ist nicht eingerichtet – Storno nicht möglich' });
+                if (!readAuthToken(req, ['bartender', 'admin'])) {
+                    return res.status(401).json({ error: 'Gutschein-Buchungen nur an einer angemeldeten Kasse stornieren (bitte neu anmelden)' });
+                }
+                try {
+                    const back = await pretixGiftcards('POST', `${transaction.pretix_giftcard_id}/transact/`, {
+                        value: pretixShare.toFixed(2),
+                        text: `Storno Saarcade Theke: ${transaction.product_name} (Buchung #${transactionId})`
+                    });
+                    if (!back.ok) return res.status(502).json({ error: `pretix hat die Rückbuchung abgelehnt (HTTP ${back.status}) – nichts storniert` });
+                } catch (e) {
+                    return res.status(502).json({ error: 'pretix nicht erreichbar – nichts storniert' });
+                }
+            }
+
             // SOFT DELETE: Markiere als storniert
             const { error: cancelError } = await supabase
                 .from('transactions')
@@ -1104,7 +1354,8 @@ if (path === '/transactions' && method === 'GET') {
                     .single();
 
                 if (user) {
-                    const newBalance = user.balance + transaction.total;
+                    // bei pretix nur den bar kassierten Teil zurückrechnen
+                    const newBalance = user.balance + transaction.total - pretixShare;
                     await supabase
                         .from('users')
                         .update({ balance: newBalance })
@@ -1112,10 +1363,11 @@ if (path === '/transactions' && method === 'GET') {
                 }
             }
             
-            return res.status(200).json({ 
+            return res.status(200).json({
                 message: 'Transaktion erfolgreich storniert',
                 transaction: transaction,
-                refunded: transaction.total
+                refunded: transaction.total,
+                pretixRefunded: pretixShare
             });
         }
         // ============ CLOTHING ORDERS ENDPUNKTE ============

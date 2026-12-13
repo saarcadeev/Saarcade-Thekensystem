@@ -91,4 +91,11 @@ Jochen ist kein Entwickler: Schritte für GitHub Desktop/Supabase konkret erklä
   (Kasse merkt sich das in `localStorage.cashOpeningUsed`, die API prüft zusätzlich Buchungen seit der Übernahme).
   Bei der Übernahme reicht ein Name (kein Vor- und Nachname nötig).
   `barkasse-beleg.js` wird mit `?v=Datum` eingebunden – bei Änderungen Version in kasse.html + admin.html erhöhen.
+- **pretix-Wertgutscheine** (seit 13.12.2026, Details `PRETIX-GUTSCHEINE.md`, SQL `sql/pretix_gutscheine.sql`):
+  Kasse → `POST /api/pretix/giftcard` (prüfen) und `/api/pretix/redeem` (in pretix abbuchen, dann
+  `create_transaction_atomic` mit Zahlungsart `pretix`, Spalte `pretix_amount`; bei Fehler Rückbuchung).
+  Rest bar möglich; Saldo/Kassensoll nur mit Baranteil. Storno bucht in pretix zurück. Token nur als Vercel-Env
+  `PRETIX_TOKEN` (nie ins Repo/Chat). Login liefert seitdem einen HMAC-Anmelde-Schlüssel (`token` in
+  `kasseLogin`/`adminLogin`, Header `Authorization: Bearer`), Pflicht für alle pretix-Routen.
+  Alte Fassung der Buchungsfunktion: `sql/create_transaction_atomic.sql`. Echten Gutschein-Code nie zum Testen nutzen.
 - In `kasse.html` steht am Ende des ersten `<style>` ein verirrtes `` `; `` – neue CSS-Regeln **davor** einfügen.

@@ -201,6 +201,7 @@ if (response.ok && data.success) {
     // Speichere für 24 Stunden
     const loginData = {
         user: data.user,
+        token: data.token || null, // Anmelde-Schlüssel (z. B. Storno von pretix-Gutschein-Buchungen)
         expires: Date.now() + (24 * 60 * 60 * 1000) // 24 Stunden
     };
     localStorage.setItem('adminLogin', JSON.stringify(loginData));

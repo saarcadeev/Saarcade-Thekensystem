@@ -1951,6 +1951,9 @@ try {
                         <button class="btn btn-danger" onclick="clearCart()" id="clearBtn" disabled style="flex: 1;">🗑️ Leeren</button>
                         <button class="btn" onclick="resetSession()" style="flex: 1;">🔄 Reset</button>
                     </div>
+                    <button class="btn" onclick="openPretixModal()" id="pretixPayBtn" style="display: none; background: #6b46c1; color: white;">
+                        🎟️ Mit pretix-Gutschein bezahlen
+                    </button>
                    <button class="btn btn-success" onclick="openVoucherRefundModal()" id="refundBtn" style="display: none;">
                         🔙 Verzehrkarten-Rückgabe
                     </button>
@@ -2440,6 +2443,11 @@ try {
                     <span style="font-size: 1.5em;">🎫</span>
                     <span>Verzehrkarte</span>
                 </button>
+
+                <button class="btn" onclick="choosePretixFromPaymentModal()" style="padding: 20px; font-size: 1.1em; background: #6b46c1; color: white; display: flex; align-items: center; justify-content: center; gap: 10px;">
+                    <span style="font-size: 1.5em;">🎟️</span>
+                    <span>pretix-Gutschein</span>
+                </button>
             </div>
             
             <div style="margin-top: 20px; text-align: center;">
@@ -2451,6 +2459,39 @@ try {
             <div style="margin-top: 15px; padding: 12px; background: #fff5e6; border-radius: 6px; font-size: 0.85em; color: #666;">
                 💡 <strong>Barverkauf:</strong> Kunde zahlt bar (wird zur Kasse addiert)<br>
                 💡 <strong>Verzehrkarte:</strong> Getränke wurden bereits bezahlt (nur zählen)
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- pretix-Wertgutschein einlösen (13.12.2026) -->
+<div id="pretixModal" class="modal">
+    <div class="modal-content" style="max-width: 560px;">
+        <div class="modal-header">
+            <h3>🎟️ pretix-Gutschein einlösen</h3>
+        </div>
+        <div class="modal-body">
+            <div style="background: #f8fafc; padding: 12px; border-radius: 8px; margin-bottom: 14px; text-align: center;">
+                <div style="font-size: 0.9em; color: #666;">Einkauf</div>
+                <div style="font-size: 2em; font-weight: bold; color: #e6007e;" id="pretixTotal">0,00 €</div>
+            </div>
+            <div id="pretixInputArea">
+                <div class="form-group">
+                    <label for="pretixCode">Gutschein-Code (steht unter dem QR-Code)</label>
+                    <div style="display: flex; gap: 10px;">
+                        <input type="text" id="pretixCode" autocomplete="off" autocapitalize="characters" spellcheck="false" inputmode="none"
+                               maxlength="24" placeholder="z. B. ABCD12EF34"
+                               style="flex: 1; font-size: 1.6em; letter-spacing: 3px; font-family: monospace; text-transform: uppercase; padding: 10px;"
+                               onclick="openKeyboardFor(this)" oninput="pretixCodeInput(this)"
+                               onkeydown="if (event.key === 'Enter') { event.preventDefault(); checkPretixGiftcard(); }">
+                        <button class="btn" id="pretixCheckBtn" onclick="checkPretixGiftcard()" style="background: #6b46c1; color: white; padding: 10px 18px; font-size: 1.1em;">Prüfen</button>
+                    </div>
+                </div>
+            </div>
+            <div id="pretixResult" style="margin-top: 12px;"></div>
+            <div style="display: flex; gap: 10px; margin-top: 16px;">
+                <button class="btn btn-secondary" id="pretixCancelBtn" onclick="closePretixModal()" style="flex: 1; padding: 14px;">Abbrechen</button>
+                <button class="btn btn-success" id="pretixConfirmBtn" onclick="redeemPretixGiftcard()" style="flex: 2; padding: 14px; font-size: 1.1em; display: none;">Abbuchen</button>
             </div>
         </div>
     </div>
@@ -2541,6 +2582,12 @@ function getActiveInput() {
             if (keyboardTarget && (document.getElementById('cashCountModal').style.display === 'block' ||
                                    document.getElementById('cashOpeningModal').style.display === 'block')) {
                 return keyboardTarget;
+            }
+
+            // pretix-Gutschein-Code
+            const pretixModal = document.getElementById('pretixModal');
+            if (pretixModal && pretixModal.style.display === 'block') {
+                return document.getElementById('pretixCode');
             }
 
             // Prüfe ob PIN-Modal offen ist
@@ -2679,18 +2726,29 @@ async function preloadProductImages(products) {
     return results;
 }
         
+// Anmelde-Schlüssel der Kasse (seit 13.12.2026 beim Login vergeben; ältere Anmeldungen haben keinen)
+function kasseAuthHeader() {
+    try {
+        const t = JSON.parse(localStorage.getItem('kasseLogin') || '{}').token;
+        return t ? { 'Authorization': 'Bearer ' + t } : {};
+    } catch (e) {
+        return {};
+    }
+}
+
 async function apiCall(endpoint, options = {}) {
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), 15000); // 8 Sekunden Timeout
     
     try {
         const response = await fetch(endpoint, {
+            signal: controller.signal,
+            ...options,
             headers: {
                 'Content-Type': 'application/json',
+                ...kasseAuthHeader(), // Anmelde-Schlüssel (pretix-Gutscheine, 13.12.2026)
                 ...options.headers
-            },
-            signal: controller.signal,
-            ...options
+            }
         });
         
         clearTimeout(timeoutId);
@@ -3337,6 +3395,13 @@ function updateCartView() {
     const cartTotalEl = document.getElementById('cartTotal');
     const clearBtn = document.getElementById('clearBtn');
     
+    // Knopf „Mit pretix-Gutschein bezahlen“ nur für Barkeeper mit vollem Warenkorb
+    const pretixBtn = document.getElementById('pretixPayBtn');
+    if (pretixBtn) {
+        pretixBtn.style.display = (cart.length > 0 && currentUser && currentUser.role === 'bartender') ? 'block' : 'none';
+        pretixBtn.disabled = !!isProcessing;
+    }
+
     if (cart.length === 0) {
         cartItemsEl.innerHTML = '<div style="text-align: center; color: #666; padding: 20px;">Warenkorb ist leer</div>';
         cartTotalEl.style.display = 'none';
@@ -5024,9 +5089,14 @@ async function openCashClosingModal() {
         );
         const voucherRedemptions = unbilledTransactions.filter(t => t.payment_method === 'voucher_card');
         const voucherRefunds = unbilledTransactions.filter(t => t.payment_method === 'voucher_refund');
-        
-        // Berechne Summen
-        const cashSalesTotal = cashSales.reduce((sum, t) => sum + t.total, 0);
+        // pretix-Gutscheine (13.12.2026): Gutscheinanteil ist kein Bargeld, ein Rest wurde bar kassiert
+        const pretixSales = unbilledTransactions.filter(t => t.payment_method === 'pretix');
+        const pretixTotal = Math.round(pretixSales.reduce((sum, t) => sum + (parseFloat(t.pretix_amount) || 0), 0) * 100) / 100;
+        const pretixCashPart = Math.round(pretixSales.reduce((sum, t) => sum + t.total - (parseFloat(t.pretix_amount) || 0), 0) * 100) / 100;
+        const pretixCount = new Set(pretixSales.map(t => t.pretix_ref || t.id)).size;
+
+        // Berechne Summen (Barverkäufe einschließlich bar bezahlter Reste bei pretix-Gutscheinen)
+        const cashSalesTotal = cashSales.reduce((sum, t) => sum + t.total, 0) + pretixCashPart;
         const cashSalesCount = cashSales.length;
         const cashSalesItems = cashSales.reduce((sum, t) => sum + t.quantity, 0);
         
@@ -5065,6 +5135,17 @@ async function openCashClosingModal() {
             <p>Summe: <strong style="color: #48bb78;">${cashSalesTotal.toFixed(2)} €</strong></p>
         </div>
     </div>
+
+    ${pretixCount > 0 ? `
+    <div style="margin-bottom: 20px;">
+        <h3 style="color: #6b46c1; margin-bottom: 10px;">🎟️ PRETIX-GUTSCHEINE EINGELÖST</h3>
+        <div style="padding-left: 15px;">
+            <p>Anzahl: <strong>${pretixCount} Einkäufe</strong></p>
+            <p>Vom Gutschein abgebucht: <strong style="color: #6b46c1;">${pretixTotal.toFixed(2)} €</strong> <span style="color: #666; font-style: italic;">(kein Bargeld)</span></p>
+            ${pretixCashPart > 0 ? `<p>Rest bar kassiert: <strong>${pretixCashPart.toFixed(2)} €</strong> (in den Barverkäufen enthalten)</p>` : ''}
+        </div>
+    </div>
+    ` : ''}
 
     ${showVoucher ? `
     <div style="margin-bottom: 20px;">
@@ -5131,6 +5212,8 @@ async function openCashClosingModal() {
             voucherRedemptionsValue: voucherRedemptionsValue,
             voucherRefundsTotal: voucherRefundsTotal,
             voucherRefundsCount: voucherRefundsCount,
+            pretixTotal: pretixTotal,
+            pretixCount: pretixCount,
             showVoucher: showVoucher,
             // Produktübersicht für Seite 2 des Belegs (Steuersatz zum Zeitpunkt der Abrechnung)
             productSales: typeof summarizeProductSales === 'function' ? summarizeProductSales(unbilledTransactions, products) : null,
@@ -5625,6 +5708,10 @@ function openCashCountModal() {
         voucher_refunds_total: cashClosingData.voucherRefundsTotal,
         voucher_refunds_count: cashClosingData.voucherRefundsCount
     };
+    if (cashClosingData.pretixCount) {
+        ccSystemBreakdown.pretix_total = cashClosingData.pretixTotal;
+        ccSystemBreakdown.pretix_count = cashClosingData.pretixCount;
+    }
     if (Array.isArray(cashClosingData.productSales)) {
         ccSystemBreakdown.products = cashClosingData.productSales;
     }
@@ -6236,6 +6323,253 @@ async function selectPaymentMethod(method) {
     }
 }
 
+// ============ PRETIX-WERTGUTSCHEINE (13.12.2026) ============
+// Ablauf: Code eingeben/scannen → Guthaben prüfen → Gutscheinanteil in pretix abbuchen + Buchung speichern
+// (Zahlungsart 'pretix', API /api/pretix/redeem). Reicht das Guthaben nicht, wird der Rest bar kassiert.
+
+let pretixState = null; // { items, total, card, amount, cash, done }
+
+function pretixEuro(v) {
+    return (Math.round((parseFloat(v) || 0) * 100) / 100).toFixed(2).replace('.', ',') + ' €';
+}
+
+function pretixNormalize(code) {
+    return String(code || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+}
+
+function pretixCartItems() {
+    return cart.map(cartItem => {
+        const product = products.find(p => p.id === cartItem.productId);
+        if (!product) throw new Error(`Produkt ${cartItem.productId} nicht mehr verfügbar. Bitte Warenkorb aktualisieren.`);
+        const price = currentUser.role === 'member' ? product.member_price : product.guest_price;
+        return {
+            productId: cartItem.productId,
+            productName: product.name,
+            quantity: cartItem.quantity,
+            price: price,
+            total: Math.round(price * cartItem.quantity * 100) / 100
+        };
+    });
+}
+
+async function pretixApi(path, body) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 25000);
+    try {
+        const response = await fetch(path, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', ...kasseAuthHeader() },
+            body: JSON.stringify(body),
+            signal: controller.signal
+        });
+        let data = {};
+        try { data = await response.json(); } catch (e) {}
+        if (!response.ok) {
+            const err = new Error(data.error || `Fehler ${response.status}`);
+            err.status = response.status;
+            err.needLogin = !!data.needLogin;
+            throw err;
+        }
+        return data;
+    } catch (e) {
+        if (e.name === 'AbortError') throw new Error('Keine Antwort – Internet prüfen und erneut versuchen');
+        if (e instanceof TypeError) throw new Error('Keine Verbindung – Internet prüfen');
+        throw e;
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
+function choosePretixFromPaymentModal() {
+    closePaymentMethodModal();
+    pendingPaymentTransaction = null;
+    openPretixModal();
+}
+
+function openPretixModal() {
+    if (!currentUser || currentUser.role !== 'bartender') {
+        showStatus('pretix-Gutscheine nur auf dem Barkeeper-Konto', 'error');
+        return;
+    }
+    if (!cart.length || isProcessing) return;
+    let items;
+    try {
+        items = pretixCartItems();
+    } catch (e) {
+        showStatus(e.message, 'error');
+        return;
+    }
+    const total = Math.round(items.reduce((s, it) => s + it.total, 0) * 100) / 100;
+    pretixState = { items, total, card: null, amount: 0, cash: 0, done: false };
+
+    document.getElementById('pretixTotal').textContent = pretixEuro(total);
+    document.getElementById('pretixInputArea').style.display = 'block';
+    const input = document.getElementById('pretixCode');
+    input.value = '';
+    input.disabled = false;
+    document.getElementById('pretixCheckBtn').disabled = false;
+    document.getElementById('pretixResult').innerHTML = '';
+    const confirmBtn = document.getElementById('pretixConfirmBtn');
+    confirmBtn.style.display = 'none';
+    confirmBtn.disabled = false;
+    const cancelBtn = document.getElementById('pretixCancelBtn');
+    cancelBtn.textContent = 'Abbrechen';
+    cancelBtn.style.display = '';
+    document.getElementById('pretixModal').style.display = 'block';
+    setTimeout(() => { input.focus(); openKeyboardFor(input); }, 50);
+}
+
+function closePretixModal() {
+    const wasDone = !!(pretixState && pretixState.done);
+    document.getElementById('pretixModal').style.display = 'none';
+    if (wasDone) setScannerMode('product');
+    closeKeyboard();
+    keyboardTarget = null;
+    pretixState = null;
+    isProcessing = false;
+    updateCartView();
+    const barcodeInput = document.getElementById('barcodeInput');
+    if (barcodeInput) setTimeout(() => barcodeInput.focus(), 100);
+}
+
+function pretixCodeInput(input) {
+    const clean = pretixNormalize(input.value);
+    if (input.value !== clean) input.value = clean;
+    // neuer Code → altes Ergebnis verwerfen
+    if (pretixState && pretixState.card && !pretixState.done) {
+        pretixState.card = null;
+        document.getElementById('pretixResult').innerHTML = '';
+        document.getElementById('pretixConfirmBtn').style.display = 'none';
+    }
+    // Codes haben 10 Zeichen: dann automatisch prüfen
+    if (clean.length === 10) checkPretixGiftcard();
+}
+
+function pretixShowMessage(html, color) {
+    document.getElementById('pretixResult').innerHTML =
+        `<div style="padding: 14px; border-radius: 8px; border: 2px solid ${color}; background: #fff; font-size: 1.05em;">${html}</div>`;
+}
+
+function pretixErrorHtml(e) {
+    let html = `❌ ${escapeHtmlPretix(e.message)}`;
+    if (e.needLogin) {
+        html += `<div style="margin-top: 10px;"><button class="btn" onclick="localStorage.removeItem('kasseLogin'); location.href='/login-kasse.html';" style="background: #e6007e; color: white;">Jetzt neu anmelden</button></div>`;
+    }
+    return html;
+}
+
+function escapeHtmlPretix(s) {
+    return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+let pretixChecking = false;
+async function checkPretixGiftcard() {
+    if (!pretixState || pretixState.done || pretixChecking) return;
+    const code = pretixNormalize(document.getElementById('pretixCode').value);
+    if (code.length < 6) {
+        pretixShowMessage('Bitte den Code vollständig eingeben (10 Zeichen).', '#f59e0b');
+        return;
+    }
+    closeKeyboard();
+    pretixChecking = true;
+    const checkBtn = document.getElementById('pretixCheckBtn');
+    checkBtn.disabled = true;
+    pretixShowMessage('⏳ Frage Guthaben bei pretix ab …', '#cbd5e1');
+    document.getElementById('pretixConfirmBtn').style.display = 'none';
+    try {
+        const card = await pretixApi('/api/pretix/giftcard', { code });
+        if (!pretixState || pretixNormalize(document.getElementById('pretixCode').value) !== code) return; // inzwischen geändert
+        pretixState.card = { ...card, code };
+        const testBadge = card.testmode ? '<div style="color: #c05621; font-weight: bold; margin-bottom: 6px;">⚠️ TESTGUTSCHEIN (pretix-Testmodus)</div>' : '';
+        const expires = card.expires ? `<div style="color: #666; font-size: 0.9em;">gültig bis ${new Date(card.expires).toLocaleDateString('de-DE')}</div>` : '';
+        if (card.expired) {
+            pretixShowMessage(`${testBadge}❌ Gutschein …${escapeHtmlPretix(card.codeHint)} ist <strong>abgelaufen</strong> (Guthaben ${pretixEuro(card.value)}).${expires}`, '#e53e3e');
+            return;
+        }
+        if (card.value <= 0) {
+            pretixShowMessage(`${testBadge}❌ Auf dem Gutschein …${escapeHtmlPretix(card.codeHint)} ist <strong>kein Guthaben</strong> mehr.`, '#e53e3e');
+            return;
+        }
+        const amount = Math.min(Math.round(card.value * 100), Math.round(pretixState.total * 100)) / 100;
+        const cash = Math.round((pretixState.total - amount) * 100) / 100;
+        pretixState.amount = amount;
+        pretixState.cash = cash;
+        pretixShowMessage(`
+            ${testBadge}
+            <div style="display: flex; justify-content: space-between;"><span>Guthaben auf dem Gutschein …${escapeHtmlPretix(card.codeHint)}</span><strong>${pretixEuro(card.value)}</strong></div>
+            ${expires}
+            <div style="display: flex; justify-content: space-between; margin-top: 8px;"><span>Vom Gutschein abbuchen</span><strong style="color: #6b46c1;">${pretixEuro(amount)}</strong></div>
+            ${cash > 0 ? `<div style="margin-top: 10px; padding: 10px; background: #fff5e6; border-radius: 6px; font-size: 1.25em; text-align: center;">Guthaben reicht nicht:<br><strong style="color: #c05621;">Rest ${pretixEuro(cash)} BAR kassieren</strong></div>` : ''}
+            <div style="display: flex; justify-content: space-between; margin-top: 8px; color: #666;"><span>Restguthaben danach</span><span>${pretixEuro(card.value - amount)}</span></div>
+        `, '#6b46c1');
+        const confirmBtn = document.getElementById('pretixConfirmBtn');
+        confirmBtn.textContent = cash > 0 ? `✅ ${pretixEuro(amount)} abbuchen + ${pretixEuro(cash)} bar` : `✅ ${pretixEuro(amount)} abbuchen`;
+        confirmBtn.style.display = 'block';
+    } catch (e) {
+        pretixShowMessage(pretixErrorHtml(e), '#e53e3e');
+    } finally {
+        pretixChecking = false;
+        checkBtn.disabled = false;
+    }
+}
+
+async function redeemPretixGiftcard() {
+    if (!pretixState || !pretixState.card || pretixState.done || isProcessing) return;
+    const state = pretixState;
+    const confirmBtn = document.getElementById('pretixConfirmBtn');
+    const cancelBtn = document.getElementById('pretixCancelBtn');
+    confirmBtn.disabled = true;
+    cancelBtn.style.display = 'none';
+    document.getElementById('pretixCode').disabled = true;
+    document.getElementById('pretixCheckBtn').disabled = true;
+    isProcessing = true;
+    updateCartView();
+    pretixShowMessage('⏳ Buche in pretix ab und speichere den Verkauf …', '#cbd5e1');
+
+    try {
+        const result = await pretixApi('/api/pretix/redeem', {
+            code: state.card.code,
+            giftcardId: state.card.id,
+            expectedAmount: state.amount,
+            userId: currentUser.id,
+            userName: `${currentUser.first_name} ${currentUser.last_name}`,
+            items: state.items
+        });
+        state.done = true;
+
+        currentUser.balance = result.newBalance;
+        const userIndex = users.findIndex(u => u.id === currentUser.id);
+        if (userIndex !== -1) users[userIndex].balance = result.newBalance;
+        markSaleAfterCashOpening();
+        clearCart();
+        updateUserInfo();
+
+        document.getElementById('pretixInputArea').style.display = 'none';
+        pretixShowMessage(`
+            <div style="text-align: center;">
+                <div style="font-size: 1.3em; color: #2f855a; font-weight: bold;">✅ ${pretixEuro(result.pretixAmount)} vom Gutschein abgebucht</div>
+                ${result.cashAmount > 0 ? `<div style="margin: 14px 0; padding: 14px; background: #fff5e6; border: 2px solid #c05621; border-radius: 8px; font-size: 1.5em;">Jetzt <strong style="color: #c05621;">${pretixEuro(result.cashAmount)} BAR</strong> kassieren</div>` : ''}
+                <div style="margin-top: 8px; color: #444;">Restguthaben auf dem Gutschein: <strong>${pretixEuro(result.remainingValue)}</strong></div>
+                ${result.testmode ? '<div style="color: #c05621; margin-top: 6px;">(Testgutschein)</div>' : ''}
+            </div>
+        `, '#2f855a');
+        confirmBtn.style.display = 'none';
+        cancelBtn.textContent = 'Fertig';
+        cancelBtn.style.display = '';
+        showStatus(`pretix-Gutschein: ${pretixEuro(result.pretixAmount)} abgebucht${result.cashAmount > 0 ? `, ${pretixEuro(result.cashAmount)} bar` : ''}`, 'success');
+    } catch (e) {
+        pretixShowMessage(pretixErrorHtml(e), '#e53e3e');
+        confirmBtn.style.display = 'none';
+        cancelBtn.style.display = '';
+        document.getElementById('pretixCode').disabled = false;
+        document.getElementById('pretixCheckBtn').disabled = false;
+        state.card = null;
+    } finally {
+        isProcessing = false;
+        updateCartView();
+    }
+}
+
 // ============ MITGLIEDER-TRANSAKTIONEN ANZEIGE ============
 
 async function showMemberTransactions() {
@@ -6309,6 +6643,7 @@ function showMemberTransactionsModal(unbilledTransactions, userBillings) {
     const cashFlowTotal = unbilledTransactions.reduce((sum, t) => {
         if (t.payment_method === 'voucher_card') return sum; // kein Geldfluss
         if (t.payment_method === 'voucher_refund') return sum - t.total; // Geld raus
+        if (t.payment_method === 'pretix') return sum + t.total - (parseFloat(t.pretix_amount) || 0); // pretix-Gutschein: nur bar kassierter Rest
         return sum + t.total; // normale Verkäufe
     }, 0);
     
@@ -6360,8 +6695,11 @@ if (unbilledTransactions.length === 0) {
             } else if (t.payment_method === 'voucher_refund') {
                 cashFlow = -t.total; // Rückgabe = Geld raus
                 cashFlowColor = '#e53e3e';
+            } else if (t.payment_method === 'pretix') {
+                cashFlow = t.total - (parseFloat(t.pretix_amount) || 0); // pretix-Gutschein: nur bar kassierter Rest
+                cashFlowColor = '#6b46c1';
             }
-            
+
             html += `
                 <tr style="border-bottom: 1px solid #e2e8f0;">
                     <td style="padding: 10px;">${formattedDate}<br><small style="color: #666;">${formattedTime}</small></td>
@@ -6825,6 +7163,6 @@ window.addEventListener('load', () => {
     </div>
 </div>
 
-<script src="/barkasse-beleg.js?v=20261129b"></script>
+<script src="/barkasse-beleg.js?v=20261213"></script>
 </body>
 </html>

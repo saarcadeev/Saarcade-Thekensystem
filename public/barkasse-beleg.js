@@ -101,7 +101,7 @@
         (transactions || []).forEach(t => {
             if (!t || t.cancelled) return;
             const method = t.payment_method;
-            if (method !== 'cash' && method !== 'voucher_card' && method !== 'voucher_refund') return;
+            if (method !== 'cash' && method !== 'voucher_card' && method !== 'voucher_refund' && method !== 'pretix') return;
             const product = byId[t.product_id];
             const isRefund = method === 'voucher_refund';
             const baseName = t.product_name || (product && product.name) || 'Unbekanntes Produkt';
@@ -110,11 +110,16 @@
             const amount = Math.abs(parseFloat(t.total) || 0) * (isRefund ? -1 : 1);
             const quantity = (parseInt(t.quantity, 10) || 1) * (isRefund ? -1 : 1);
             const key = `${name}|${rate}`;
-            if (!rows[key]) rows[key] = { name, quantity: 0, total: 0, tax_rate: rate, voucher_total: 0 };
+            if (!rows[key]) rows[key] = { name, quantity: 0, total: 0, tax_rate: rate, voucher_total: 0, pretix_total: 0 };
             rows[key].quantity += quantity;
             rows[key].total = Math.round((rows[key].total + amount) * 100) / 100;
             if (method === 'voucher_card') {
                 rows[key].voucher_total = Math.round((rows[key].voucher_total + amount) * 100) / 100;
+            }
+            // pretix-Wertgutschein (13.12.2026): Umsatz zum Steuersatz des Produkts, Gutscheinanteil kein Bargeld
+            if (method === 'pretix') {
+                const share = Math.min(Math.max(parseFloat(t.pretix_amount) || 0, 0), amount);
+                rows[key].pretix_total = Math.round(((rows[key].pretix_total || 0) + share) * 100) / 100;
             }
         });
         return Object.values(rows).sort((a, b) => a.name.localeCompare(b.name, 'de'));
@@ -125,10 +130,11 @@
         const rows = {};
         lists.forEach(list => (list || []).forEach(r => {
             const key = `${r.name}|${r.tax_rate}`;
-            if (!rows[key]) rows[key] = { name: r.name, quantity: 0, total: 0, tax_rate: r.tax_rate, voucher_total: 0 };
+            if (!rows[key]) rows[key] = { name: r.name, quantity: 0, total: 0, tax_rate: r.tax_rate, voucher_total: 0, pretix_total: 0 };
             rows[key].quantity += r.quantity || 0;
             rows[key].total = Math.round((rows[key].total + (parseFloat(r.total) || 0)) * 100) / 100;
             rows[key].voucher_total = Math.round((rows[key].voucher_total + (parseFloat(r.voucher_total) || 0)) * 100) / 100;
+            rows[key].pretix_total = Math.round((rows[key].pretix_total + (parseFloat(r.pretix_total) || 0)) * 100) / 100;
         }));
         return Object.values(rows).sort((a, b) => a.name.localeCompare(b.name, 'de'));
     }
@@ -189,7 +195,7 @@
         (rows || []).forEach(r => {
             const rate = [19, 7, 0].includes(Number(r.tax_rate)) ? Number(r.tax_rate) : 19;
             // mit Verzehrkarte bezahlte Produkte brachten kein Bargeld (Geld kam beim Kartenverkauf, 0 %)
-            cash[rate] += (parseFloat(r.total) || 0) - (parseFloat(r.voucher_total) || 0);
+            cash[rate] += (parseFloat(r.total) || 0) - (parseFloat(r.voucher_total) || 0) - (parseFloat(r.pretix_total) || 0);
         });
         Object.keys(cash).forEach(k => { cash[k] = Math.round(cash[k] * 100) / 100; });
         const surplus = Math.round(scope.reduce((s, x) => s + Math.max(parseFloat(x.difference) || 0, 0), 0) * 100) / 100;
@@ -250,7 +256,7 @@
         const rates = [19, 7, 0];
         const labels = { 19: 'Getränke<br>19 %', 7: 'Speisen<br>7 %', 0: 'Gutscheine<br>0 %' };
         const sums = { 19: 0, 7: 0, 0: 0 };
-        let qtySum = 0, totalSum = 0, voucherSum = 0;
+        let qtySum = 0, totalSum = 0, voucherSum = 0, pretixSum = 0;
         const body = rows.map(r => {
             const rate = rates.includes(Number(r.tax_rate)) ? Number(r.tax_rate) : 19;
             const total = parseFloat(r.total) || 0;
@@ -258,6 +264,7 @@
             qtySum += r.quantity || 0;
             totalSum += total;
             voucherSum += parseFloat(r.voucher_total) || 0;
+            pretixSum += parseFloat(r.pretix_total) || 0;
             return `
                 <tr>
                     <td>${escapeHtml(r.name)}</td>
@@ -287,6 +294,7 @@
             </tfoot>
         </table>
         ${voucherSum ? `<p class="small" style="margin-top: 6px;">davon mit Verzehrkarte bezahlt: ${euro(voucherSum)} (kein Bargeld – das Geld kam beim Kartenverkauf in die Kasse)</p>` : ''}
+        ${pretixSum ? `<p class="small" style="margin-top: 6px;">davon mit pretix-Gutschein bezahlt: ${euro(pretixSum)} (kein Bargeld – der Gutschein wurde über pretix verkauft)</p>` : ''}
         ` : '<p>Keine Verkäufe gebucht.</p>'}`;
     }
 
@@ -462,7 +470,8 @@
         <tr><td>Einnahmen gemäß Tablet</td><td class="num">${euro(c.revenue_system)}</td></tr>
         <tr><td class="small" colspan="2">
             davon Barverkäufe ${euro(b.cash_sales_total)} (${b.cash_sales_count || 0} Buchungen)${b.voucher_sales_count ? `,
-            Verzehrkarten ${euro(b.voucher_sales_total)} (${b.voucher_sales_count})` : ''}${b.voucher_refunds_count ? `, Rückgaben −${euro(b.voucher_refunds_total)} (${b.voucher_refunds_count})` : ''}
+            Verzehrkarten ${euro(b.voucher_sales_total)} (${b.voucher_sales_count})` : ''}${b.voucher_refunds_count ? `, Rückgaben −${euro(b.voucher_refunds_total)} (${b.voucher_refunds_count})` : ''}${b.pretix_count ? `;
+            außerdem mit pretix-Gutschein bezahlt ${euro(b.pretix_total)} (${b.pretix_count}, kein Bargeld)` : ''}
         </td></tr>
         <tr class="sep"><td>Differenz (+/-)</td><td class="num">${signed(diff)}</td></tr>
         ${extraRows}

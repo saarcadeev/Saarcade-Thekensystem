@@ -186,6 +186,7 @@
 if (response.ok && data.success) {
     const loginData = {
         user: data.user,
+        token: data.token || null, // Anmelde-Schlüssel für pretix-Gutscheine (13.12.2026)
         // Kein expires - bleibt dauerhaft gespeichert
     };
     localStorage.setItem('kasseLogin', JSON.stringify(loginData));

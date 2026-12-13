@@ -745,7 +745,7 @@ body {
     </style>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
-<script src="/barkasse-beleg.js?v=20261129b"></script>
+<script src="/barkasse-beleg.js?v=20261213"></script>
     
 </head>
 <body>
@@ -2371,12 +2371,19 @@ body {
         async function apiCall(endpoint, options = {}) {
             try {
                 showLoading(true);
+                // Anmelde-Schlüssel mitschicken (nötig z. B. für Storno von pretix-Gutschein-Buchungen)
+                let authHeader = {};
+                try {
+                    const t = JSON.parse(localStorage.getItem('adminLogin') || '{}').token;
+                    if (t) authHeader = { 'Authorization': 'Bearer ' + t };
+                } catch (e) {}
                 const response = await fetch(endpoint, {
+                    ...options,
                     headers: {
                         'Content-Type': 'application/json',
+                        ...authHeader,
                         ...options.headers
-                    },
-                    ...options
+                    }
                 });
                 
                 if (!response.ok) {
@@ -4983,6 +4990,7 @@ function showUserBillingHistory(user, billingGroups, unbilledTransactions) {
         const unbilledCashFlow = unbilledTransactions.reduce((sum, t) => {
             if (t.payment_method === 'voucher_card') return sum; // kein Geldfluss
             if (t.payment_method === 'voucher_refund') return sum - t.total; // Geld raus
+            if (t.payment_method === 'pretix') return sum + t.total - (parseFloat(t.pretix_amount) || 0); // pretix-Gutschein: nur bar kassierter Rest
             return sum + t.total; // normale Verkäufe
         }, 0);
         html += `
@@ -5020,6 +5028,9 @@ function showUserBillingHistory(user, billingGroups, unbilledTransactions) {
                             } else if (t.payment_method === 'voucher_refund') {
                                 cashFlow = -t.total; // Rückgabe = Geld raus
                                 cashFlowColor = '#e53e3e';
+                            } else if (t.payment_method === 'pretix') {
+                                cashFlow = t.total - (parseFloat(t.pretix_amount) || 0); // pretix-Gutschein: nur bar kassierter Rest
+                                cashFlowColor = '#6b46c1';
                             }
                             
                             return `
@@ -6317,6 +6328,7 @@ async function exportUserPeriodCSV(userId, billingId) {
     const cashFlowTotal = transactions.reduce((sum, t) => {
         if (t.payment_method === 'voucher_card') return sum; // kein Geldfluss
         if (t.payment_method === 'voucher_refund') return sum - t.total; // Geld raus
+        if (t.payment_method === 'pretix') return sum + t.total - (parseFloat(t.pretix_amount) || 0); // pretix-Gutschein: nur bar kassierter Rest
         return sum + t.total; // normale Verkäufe
     }, 0);
     
@@ -6329,6 +6341,7 @@ async function exportUserPeriodCSV(userId, billingId) {
             let cashFlow = t.total;
             if (t.payment_method === 'voucher_card') cashFlow = 0;
             if (t.payment_method === 'voucher_refund') cashFlow = -t.total;
+            if (t.payment_method === 'pretix') cashFlow = t.total - (parseFloat(t.pretix_amount) || 0);
             
 return [
     `${firstName} ${lastName}`,
@@ -6422,7 +6435,8 @@ async function exportMonthlyXlsx() {
                 balance: 'Saldo',
                 cash: 'Bar',
                 voucher_card: 'Gutscheinkarte',
-                voucher_refund: 'Gutscheinrückgabe'
+                voucher_refund: 'Gutscheinrückgabe',
+                pretix: 'pretix-Gutschein'
             }[t.payment_method] || t.payment_method;
 
             return [
