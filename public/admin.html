@@ -1345,7 +1345,7 @@ body {
                 <label style="margin: 0;">Filter:</label>
                 <select id="voucherCategoryFilter" onchange="filterVouchers()" style="padding: 8px; border-radius: 6px; border: 1px solid #ddd;">
                     <option value="all">Alle</option>
-                    <option value="geschenkgutscheine">🎁 Geschenkgutscheine</option>
+                    <option value="sonstiges">🎁 Gutscheine</option>
                     <option value="verzehrkarten">💳 Verzehrkarten</option>
                     <option value="restzahlungen">💰 Restzahlungen</option>
                 </select>
@@ -1929,10 +1929,9 @@ body {
                                 <option value="schnaps">🥃 Spirituosen</option>
                                 <option value="snacks">🍿 Snacks</option>
                                 <option value="heissgetraenke">☕ Heißgetränke</option>
-                                <option value="geschenkgutscheine">🎁 Geschenkgutscheine</option>
+                                <option value="sonstiges">📦 Sonstiges (Gutscheine, Tickets …)</option>
                                 <option value="verzehrkarten">💳 Verzehrkarten</option>
                                 <option value="restzahlungen">💰 Restzahlungen</option>
-                                <option value="sonstiges">📦 Sonstiges</option>
                             </select>
                         </div>
                         <div class="form-group">
@@ -3319,7 +3318,11 @@ function defaultTaxRateForCategory(category) {
 // Beim Wechsel der Kategorie den passenden Steuersatz vorschlagen (kann danach geändert werden)
 function suggestProductTaxRate() {
     const category = document.getElementById('productCategory').value;
-    document.getElementById('productTaxRate').value = String(defaultTaxRateForCategory(category));
+    let rate = defaultTaxRateForCategory(category);
+    // Sonstiges: Gutscheine 0 % (Mehrzweck-Gutschein), Tickets u. a. 19 % – bitte im Einzelfall prüfen
+    const nameEl = document.getElementById('productName');
+    if (category === 'sonstiges' && nameEl && /gutschein/i.test(nameEl.value || '')) rate = 0;
+    document.getElementById('productTaxRate').value = String(rate);
 }
 
 function openProductModal(productId = null) {
@@ -7072,7 +7075,10 @@ function quickPurchase(productId) {
                 schnaps: '🥃',
                 snacks: '🍿',
                 heissgetraenke: '☕',
-                sonstiges: '📦'
+                sonstiges: '📦',
+                verzehrkarten: '💳',
+                restzahlungen: '💰',
+                geschenkgutscheine: '🎁' // alte Kategorie, seit 14.12.2026 „sonstiges“
             };
             return categories[category] || category;
         }
@@ -7502,7 +7508,10 @@ function renderVouchers() {
     const tbody = document.querySelector('#vouchersTable tbody');
     
     let filtered = allVouchers;
-    if (filter !== 'all') {
+    if (filter === 'sonstiges') {
+        // Gutscheine: alte Kategorie „geschenkgutscheine“ und seit 14.12.2026 „sonstiges“
+        filtered = allVouchers.filter(v => v.category === 'sonstiges' || v.category === 'geschenkgutscheine');
+    } else if (filter !== 'all') {
         filtered = allVouchers.filter(v => v.category === filter);
     }
     
@@ -7525,7 +7534,7 @@ tbody.innerHTML = filtered.map((voucher, index) => {
         const dateStr = date.toLocaleDateString('de-DE');
         const timeStr = date.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
         
-        const categoryIcon = voucher.category === 'geschenkgutscheine' ? '🎁' : '💳';
+        const categoryIcon = (voucher.category === 'geschenkgutscheine' || voucher.category === 'sonstiges') ? '🎁' : '💳';
         const isCompleted = voucher.ticket_shop_completed || false;
         
         return `
@@ -7550,7 +7559,10 @@ tbody.innerHTML = filtered.map((voucher, index) => {
 function toggleTicketShopCompleted(index, completed) {
     const filter = document.getElementById('voucherCategoryFilter').value;
     let filtered = allVouchers;
-    if (filter !== 'all') {
+    if (filter === 'sonstiges') {
+        // Gutscheine: alte Kategorie „geschenkgutscheine“ und seit 14.12.2026 „sonstiges“
+        filtered = allVouchers.filter(v => v.category === 'sonstiges' || v.category === 'geschenkgutscheine');
+    } else if (filter !== 'all') {
         filtered = allVouchers.filter(v => v.category === filter);
     }
     filtered.sort((a, b) => new Date(b.date) - new Date(a.date));

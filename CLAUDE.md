@@ -98,4 +98,8 @@ Jochen ist kein Entwickler: Schritte für GitHub Desktop/Supabase konkret erklä
   `PRETIX_TOKEN` (nie ins Repo/Chat). Login liefert seitdem einen HMAC-Anmelde-Schlüssel (`token` in
   `kasseLogin`/`adminLogin`, Header `Authorization: Bearer`), Pflicht für alle pretix-Routen.
   Alte Fassung der Buchungsfunktion: `sql/create_transaction_atomic.sql`. Echten Gutschein-Code nie zum Testen nutzen.
+- Produktkategorie **„sonstiges“** (seit 14.12.2026, `sql/kategorie_sonstiges.sql`) ersetzt „geschenkgutscheine“:
+  Gutscheine, Tickets usw. Kasse-Knopf „📦 Sonstiges“ zeigt zusätzlich `verzehrkarten`/`restzahlungen` (nur mit
+  Verzehrkarten-Freischaltung) – diese behalten ihre Kategorie, weil der Kassenabschluss daran hängt.
+  Seriennummer/Hologramm (`voucher_sales`, Admin „Verkaufte Gutscheine“) nur bei Produkten mit „Gutschein“ im Namen.
 - In `kasse.html` steht am Ende des ersten `<style>` ein verirrtes `` `; `` – neue CSS-Regeln **davor** einfügen.

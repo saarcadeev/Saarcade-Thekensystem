@@ -1906,9 +1906,8 @@ try {
                    <!-- <button class="category-btn" data-category="schnaps">🥃 Spirituosen</button> -->
                         <button class="category-btn" data-category="snacks">🍿 Snacks</button>
                         <button class="category-btn" data-category="heissgetraenke">☕ Heißgetränke</button>
-                        <button class="category-btn" data-category="geschenkgutscheine">🎁 Geschenkgutscheine</button>
-                        <button class="category-btn" data-category="verzehrkarten">💳 Verzehrkarten</button>
-                        <button class="category-btn" data-category="restzahlungen">💰 Restzahlungen</button>
+                        <!-- Seit 14.12.2026: Gutscheine, Tickets, Verzehrkarten, Restzahlungen gemeinsam unter „Sonstiges“ -->
+                        <button class="category-btn" data-category="sonstiges">📦 Sonstiges</button>
                     </div>
                 </div>
                 
@@ -3194,6 +3193,15 @@ window.debugImageDisplay = debugImageDisplay;
 
         // Verzehrkarten nur für freigeschaltete Barkeeper-Accounts (Admin: Mitglied bearbeiten)
         const VOUCHER_CATEGORIES = ['verzehrkarten', 'restzahlungen'];
+        // Knopf „Sonstiges“ (14.12.2026); 'geschenkgutscheine' = alte Kategorie, falls noch Produkte darin stehen
+        const OTHER_CATEGORIES = ['sonstiges', 'geschenkgutscheine', 'verzehrkarten', 'restzahlungen'];
+
+        // Papier-Gutscheine: Seriennummer + Hologramm abfragen (nur Produkte mit „Gutschein“ im Namen, keine Tickets)
+        function needsVoucherSerial(product) {
+            if (!product) return false;
+            if (product.category === 'geschenkgutscheine') return true;
+            return product.category === 'sonstiges' && /gutschein/i.test(product.name || '');
+        }
 
         function hasVoucherAccess() {
             return !!currentUser && currentUser.role === 'bartender' && currentUser.voucher_access === true;
@@ -3245,6 +3253,10 @@ window.debugImageDisplay = debugImageDisplay;
             }
             if (currentCategory === 'favoriten') {
                 return productsToFilter.filter(product => product.is_favorite === true);
+            }
+            // „Sonstiges“ zeigt auch Verzehrkarten/Restzahlungen (behalten intern ihre Kategorie für den Kassenabschluss)
+            if (currentCategory === 'sonstiges') {
+                return productsToFilter.filter(product => OTHER_CATEGORIES.includes(product.category));
             }
             return productsToFilter.filter(product => product.category === currentCategory);
         }
@@ -3914,7 +3926,7 @@ function addToCart(productId, fromBarcode = false) {
             }
 
             // Wenn Geschenkgutschein, Modal öffnen statt direkt hinzuzufügen
-            if (product && product.category === 'geschenkgutscheine') {
+            if (needsVoucherSerial(product)) {
                 openVoucherModal(product);
                 return;
             }
