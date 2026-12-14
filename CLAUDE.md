@@ -102,4 +102,6 @@ Jochen ist kein Entwickler: Schritte für GitHub Desktop/Supabase konkret erklä
   Gutscheine, Tickets usw. Kasse-Knopf „📦 Sonstiges“ zeigt zusätzlich `verzehrkarten`/`restzahlungen` (nur mit
   Verzehrkarten-Freischaltung) – diese behalten ihre Kategorie, weil der Kassenabschluss daran hängt.
   Seriennummer/Hologramm (`voucher_sales`, Admin „Verkaufte Gutscheine“) nur bei Produkten mit „Gutschein“ im Namen.
+  Kategorie **„tickets“** (7 %, eigenes Erlöskonto): Beleg führt Tickets als eigene Spalte/Kontozeile (Produktzeilen
+  mit `group: 'tickets'`, `rowGroup()` in `barkasse-beleg.js`, Konto in `ACCOUNTS.tickets`).
 - In `kasse.html` steht am Ende des ersten `<style>` ein verirrtes `` `; `` – neue CSS-Regeln **davor** einfügen.

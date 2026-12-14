@@ -3194,7 +3194,7 @@ window.debugImageDisplay = debugImageDisplay;
         // Verzehrkarten nur für freigeschaltete Barkeeper-Accounts (Admin: Mitglied bearbeiten)
         const VOUCHER_CATEGORIES = ['verzehrkarten', 'restzahlungen'];
         // Knopf „Sonstiges“ (14.12.2026); 'geschenkgutscheine' = alte Kategorie, falls noch Produkte darin stehen
-        const OTHER_CATEGORIES = ['sonstiges', 'geschenkgutscheine', 'verzehrkarten', 'restzahlungen'];
+        const OTHER_CATEGORIES = ['sonstiges', 'tickets', 'geschenkgutscheine', 'verzehrkarten', 'restzahlungen'];
 
         // Papier-Gutscheine: Seriennummer + Hologramm abfragen (nur Produkte mit „Gutschein“ im Namen, keine Tickets)
         function needsVoucherSerial(product) {
@@ -3290,12 +3290,8 @@ function updateProductsView() {
     noUserMsg.style.display = 'none';
     productsGrid.style.display = 'grid';
     
-    // Passe Grid-Layout für Favoriten an
-    if (currentCategory === 'favoriten') {
-        productsGrid.classList.add('favorites-grid');
-    } else {
-        productsGrid.classList.remove('favorites-grid');
-    }
+    // Favoriten seit 14.12.2026 im gleichen Raster wie alle Kategorien (keine größeren Karten mehr)
+    productsGrid.classList.remove('favorites-grid');
     
     const filteredProducts = filterProductsByCategory(products.filter(p => p.available))
         .sort((a, b) => (a.sort_order || 999) - (b.sort_order || 999));
@@ -7175,6 +7171,6 @@ window.addEventListener('load', () => {
     </div>
 </div>
 
-<script src="/barkasse-beleg.js?v=20261213"></script>
+<script src="/barkasse-beleg.js?v=20261214c"></script>
 </body>
 </html>

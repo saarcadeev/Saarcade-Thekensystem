@@ -85,9 +85,17 @@
             return Number(product.tax_rate);
         }
         const category = product && product.category;
-        if (category === 'snacks') return 7;
+        if (category === 'snacks' || category === 'tickets') return 7;
         if (['geschenkgutscheine', 'verzehrkarten', 'restzahlungen'].includes(category)) return 0;
         return 19;
+    }
+
+    // Spalte/Konto einer Produktzeile (14.12.2026): Tickets eigene Gruppe 'tickets', sonst der Steuersatz 19/7/0
+    const GROUPS = ['19', '7', 'tickets', '0'];
+    function rowGroup(r) {
+        if (r && r.group === 'tickets') return 'tickets';
+        const rate = Number(r && r.tax_rate);
+        return [19, 7, 0].includes(rate) ? String(rate) : '19';
     }
 
     // Fasst die Buchungen eines Barkeeper-Accounts zu einer Zeile pro Produkt zusammen.
@@ -109,8 +117,10 @@
             const rate = isRefund ? 0 : productTaxRate(product);
             const amount = Math.abs(parseFloat(t.total) || 0) * (isRefund ? -1 : 1);
             const quantity = (parseInt(t.quantity, 10) || 1) * (isRefund ? -1 : 1);
-            const key = `${name}|${rate}`;
+            const group = (!isRefund && product && product.category === 'tickets') ? 'tickets' : null;
+            const key = `${name}|${rate}|${group || ''}`;
             if (!rows[key]) rows[key] = { name, quantity: 0, total: 0, tax_rate: rate, voucher_total: 0, pretix_total: 0 };
+            if (group) rows[key].group = group;
             rows[key].quantity += quantity;
             rows[key].total = Math.round((rows[key].total + amount) * 100) / 100;
             if (method === 'voucher_card') {
@@ -129,8 +139,9 @@
     function mergeProductSales(lists) {
         const rows = {};
         lists.forEach(list => (list || []).forEach(r => {
-            const key = `${r.name}|${r.tax_rate}`;
+            const key = `${r.name}|${r.tax_rate}|${r.group || ''}`;
             if (!rows[key]) rows[key] = { name: r.name, quantity: 0, total: 0, tax_rate: r.tax_rate, voucher_total: 0, pretix_total: 0 };
+            if (r.group) rows[key].group = r.group;
             rows[key].quantity += r.quantity || 0;
             rows[key].total = Math.round((rows[key].total + (parseFloat(r.total) || 0)) * 100) / 100;
             rows[key].voucher_total = Math.round((rows[key].voucher_total + (parseFloat(r.voucher_total) || 0)) * 100) / 100;
@@ -180,7 +191,8 @@
     }
 
     // Konten für die Eintragungen des Kassenwarts
-    const ACCOUNTS = { 19: '44000', 7: '43000', 0: '37860', donations: '40500' };
+    // tickets: Erlöskonto Eintrittsgelder/Ticketverkauf (14.12.2026)
+    const ACCOUNTS = { 19: '44000', 7: '43000', tickets: '43010', 0: '37860', donations: '40500' };
 
     function parseAmount(value) {
         if (value === null || value === undefined || value === '') return null;
@@ -191,11 +203,11 @@
     // Zahlen für das Kassenwart-Feld: Bareinnahmen je Steuersatz, Überschuss (= Spenden) und Fehlbetrag des Tages
     function treasurerFigures(c, rows, dayClosings) {
         const scope = productScope(c, dayClosings);
-        const cash = { 19: 0, 7: 0, 0: 0 };
+        const cash = { 19: 0, 7: 0, tickets: 0, 0: 0 };
         (rows || []).forEach(r => {
-            const rate = [19, 7, 0].includes(Number(r.tax_rate)) ? Number(r.tax_rate) : 19;
+            const group = rowGroup(r);
             // mit Verzehrkarte bezahlte Produkte brachten kein Bargeld (Geld kam beim Kartenverkauf, 0 %)
-            cash[rate] += (parseFloat(r.total) || 0) - (parseFloat(r.voucher_total) || 0) - (parseFloat(r.pretix_total) || 0);
+            cash[group] += (parseFloat(r.total) || 0) - (parseFloat(r.voucher_total) || 0) - (parseFloat(r.pretix_total) || 0);
         });
         Object.keys(cash).forEach(k => { cash[k] = Math.round(cash[k] * 100) / 100; });
         const surplus = Math.round(scope.reduce((s, x) => s + Math.max(parseFloat(x.difference) || 0, 0), 0) * 100) / 100;
@@ -212,11 +224,14 @@
         const donations = filled ? (parseAmount(t.donations) ?? f.surplus) : null;
         const field = value => `<td class="field num">${value === null || value === undefined ? '' : euro(value)}</td>`;
         const rateRow = rate => `<tr><td>+ Einnahmen ${rate} % (Konto ${ACCOUNTS[rate]})</td>${field(filled && f.hasRows ? f.cash[rate] : null)}</tr>`;
+        // Tickets nur zeigen, wenn welche verkauft wurden
+        const ticketRow = (f.cash.tickets || (rows || []).some(r => r.group === 'tickets'))
+            ? `<tr><td>+ Einnahmen Tickets 7 % (Konto ${ACCOUNTS.tickets || '____'})</td>${field(filled && f.hasRows ? f.cash.tickets : null)}</tr>` : '';
         let newBalance = null;
         if (filled && f.hasRows && oldBalance !== null) {
-            newBalance = Math.round((oldBalance + f.cash[19] + f.cash[7] + f.cash[0] + donations - f.shortage) * 100) / 100;
+            newBalance = Math.round((oldBalance + f.cash[19] + f.cash[7] + f.cash.tickets + f.cash[0] + donations - f.shortage) * 100) / 100;
         }
-        const cashSum = Math.round((f.cash[19] + f.cash[7] + f.cash[0]) * 100) / 100;
+        const cashSum = Math.round((f.cash[19] + f.cash[7] + f.cash.tickets + f.cash[0]) * 100) / 100;
         const mismatch = filled && f.hasRows && Math.abs(cashSum - f.system) >= 0.01;
         const today = new Date().toLocaleDateString('de-DE');
         return `
@@ -226,6 +241,7 @@
             <tr><td>Barkassenbestand alt</td>${field(oldBalance)}</tr>
             ${rateRow(19)}
             ${rateRow(7)}
+            ${ticketRow}
             ${rateRow(0)}
             <tr><td>+ Spenden / Trinkgeldkasse (Konto ${ACCOUNTS.donations})</td>${field(donations)}</tr>
             ${filled && f.shortage ? `<tr><td>− Fehlbetrag laut Abrechnung</td><td class="field num">− ${euro(f.shortage)}</td></tr>` : ''}
@@ -253,14 +269,18 @@
     // Produkttabelle mit Spalten je Steuersatz
     function productSalesTable(c, rows, dayClosings) {
         const isShift = c.closing_type === 'shift';
-        const rates = [19, 7, 0];
-        const labels = { 19: 'Getränke<br>19 %', 7: 'Speisen<br>7 %', 0: 'Gutscheine<br>0 %' };
-        const sums = { 19: 0, 7: 0, 0: 0 };
+        // Spalte „Tickets“ nur, wenn Tickets verkauft wurden
+        const rates = GROUPS.filter(g => g !== 'tickets' || rows.some(r => rowGroup(r) === 'tickets'));
+        const labels = { '19': 'Getränke<br>19 %', '7': 'Speisen<br>7 %', 'tickets': 'Tickets<br>7 %', '0': 'Gutscheine<br>0 %' };
+        const sums = { '19': 0, '7': 0, 'tickets': 0, '0': 0 };
+        const taxes = { '19': 0, '7': 0, 'tickets': 0, '0': 0 };
         let qtySum = 0, totalSum = 0, voucherSum = 0, pretixSum = 0;
         const body = rows.map(r => {
-            const rate = rates.includes(Number(r.tax_rate)) ? Number(r.tax_rate) : 19;
+            const rate = rowGroup(r);
             const total = parseFloat(r.total) || 0;
+            const pct = Number(r.tax_rate) || 0;
             sums[rate] += total;
+            taxes[rate] += total - total / (1 + pct / 100);
             qtySum += r.quantity || 0;
             totalSum += total;
             voucherSum += parseFloat(r.voucher_total) || 0;
@@ -273,10 +293,7 @@
                     ${rates.map(x => `<td class="num">${x === rate ? euro(total) : ''}</td>`).join('')}
                 </tr>`;
         }).join('');
-        const tax = rate => {
-            const gross = Math.round(sums[rate] * 100) / 100;
-            return Math.round((gross - gross / (1 + rate / 100)) * 100) / 100;
-        };
+        const tax = group => Math.round(taxes[group] * 100) / 100;
         const scope = productScope(c, dayClosings);
         const scopeText = isShift
             ? 'Verkäufe dieser Schicht'
