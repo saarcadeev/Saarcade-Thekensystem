@@ -770,7 +770,8 @@ body {
         }
         
         const user = loginData.user;
-        if (!user || user.role !== 'admin') {
+        // Backend-Rollen seit 15.12.2026: admin, erweitert, benutzer
+        if (!user || !['admin', 'erweitert', 'benutzer'].includes(user.role)) {
             localStorage.removeItem('adminLogin');
             window.location.href = '/login-admin.html';
         }
@@ -801,6 +802,8 @@ body {
             <h2>🎮 Saarcade Admin</h2>
             <p>Flipper- und Arcademuseum e.V.</p>
             <div class="api-status" id="apiStatus" style="margin-top: 10px; font-size: 0.85em;">🔄 Verbinde...</div>
+            <!-- Persönlicher Login (15.12.2026) -->
+            <div id="whoAmI" style="margin-top: 10px; font-size: 0.85em; line-height: 1.4;"></div>
         </div>
         <nav>
             <ul class="nav-menu">
@@ -875,6 +878,11 @@ body {
                 </li>
                 
                 <li class="nav-category">System</li>
+                <li class="nav-item" id="navAccounts" style="display: none;">
+                    <a href="#" class="nav-link" onclick="showTab('accounts'); return false;">
+                        👤 Zugänge
+                    </a>
+                </li>
                 <li class="nav-item">
                     <a href="#" class="nav-link" onclick="showTab('settings'); return false;">
                         ⚙️ Einstellungen
@@ -1318,6 +1326,43 @@ body {
                     </tr>
                 </tbody>
             </table>
+        </div>
+    </div>
+</div>
+
+<!-- Zugänge (persönliche Logins, nur Rolle admin) – 15.12.2026 -->
+<div id="accounts" class="page-content" style="display: none;">
+    <div class="page-header">
+        <div>
+            <h1>👤 Zugänge</h1>
+            <div class="breadcrumb">System / Zugänge</div>
+        </div>
+        <button onclick="logoutAdmin()" style="background: #e53e3e; color: white; border: none; padding: 10px 20px; border-radius: 6px; cursor: pointer; font-weight: 600;">
+            🚪 Logout
+        </button>
+    </div>
+    <div class="card">
+        <div class="card-header">Persönliche Logins fürs Backend, Kleidung und Kassen-Geräte</div>
+        <div class="toolbar">
+            <button class="btn btn-primary" onclick="openAccountDialog(null)">➕ Neuer Zugang</button>
+            <button class="btn btn-secondary" onclick="loadAccounts()">🔄 Neu laden</button>
+        </div>
+        <div style="overflow-x: auto;">
+            <table class="data-table" id="accountsTable">
+                <thead>
+                    <tr><th>Name</th><th>Benutzername</th><th>Rolle</th><th>Status</th><th>Letzte Anmeldung</th><th></th></tr>
+                </thead>
+                <tbody><tr><td colspan="6" style="text-align: center; color: #666;">Lade …</td></tr></tbody>
+            </table>
+        </div>
+        <div style="margin-top: 14px; font-size: 0.9em; color: #555; line-height: 1.6;">
+            <strong>Rollen:</strong>
+            👑 <strong>Admin</strong> – alles, auch Zugänge ·
+            ⭐ <strong>Erweitert</strong> – alles außer Zugänge ·
+            📝 <strong>Benutzer</strong> – Mitglieder, Produkte, Bestand ·
+            👕 <strong>Kleidung</strong> – Kleidungsverwaltung ·
+            🍺 <strong>Kasse</strong> – Login für das Kassen-Gerät an der Theke<br>
+            Wer nicht mehr dabei ist, bitte <strong>sperren</strong> statt löschen. Passwörter werden nur verschlüsselt gespeichert.
         </div>
     </div>
 </div>
@@ -2703,6 +2748,12 @@ document.addEventListener('DOMContentLoaded', () => {
 });
 
 function showTab(tabName) {
+    // Rollen (15.12.2026): nicht erlaubte Bereiche auf den ersten erlaubten umlenken
+    if (typeof roleAllowsTab === 'function' && !roleAllowsTab(tabName)) {
+        tabName = firstAllowedTab();
+    }
+    if (tabName === 'accounts') loadAccounts();
+
     // Sidebar Links aktualisieren
     document.querySelectorAll('.nav-link').forEach(link => link.classList.remove('active'));
 
@@ -7271,6 +7322,219 @@ if (ibanInput) {
         });
 
 // Logout-Funktion
+// ============ ROLLEN + ZUGÄNGE (15.12.2026) ============
+// admin = alles inkl. Zugänge, erweitert = alles außer Zugänge, benutzer = Mitglieder/Produkte/Bestand.
+// Hinweis: Das blendet nur aus. Die Schnittstelle prüft Rollen bisher nur bei den Zugängen (siehe ERINNERUNGEN.md).
+const ROLE_LABELS = {
+    admin: '👑 Admin', erweitert: '⭐ Erweitert', benutzer: '📝 Benutzer',
+    kleidung: '👕 Kleidung', bartender: '🍺 Kasse (Gerät)'
+};
+const BENUTZER_TABS = ['users', 'products', 'stock'];
+
+function adminSession() {
+    try { return JSON.parse(localStorage.getItem('adminLogin') || '{}'); } catch (e) { return {}; }
+}
+function adminRole() {
+    const s = adminSession();
+    return (s.user && s.user.role) || 'admin';
+}
+function roleAllowsTab(tab) {
+    const role = adminRole();
+    if (role === 'admin') return true;
+    if (role === 'erweitert') return tab !== 'accounts';
+    return BENUTZER_TABS.includes(tab);
+}
+function firstAllowedTab() {
+    return adminRole() === 'benutzer' ? 'products' : 'dashboard';
+}
+
+function applyRolePermissions() {
+    const role = adminRole();
+    document.querySelectorAll('.nav-menu .nav-item').forEach(li => {
+        const link = li.querySelector('.nav-link');
+        if (!link) return;
+        const m = (link.getAttribute('onclick') || '').match(/showTab\('([^']+)'\)/);
+        if (m) {
+            if (li.id === 'navAccounts') li.style.display = role === 'admin' ? '' : 'none';
+            else if (!roleAllowsTab(m[1])) li.style.display = 'none';
+        } else if (role === 'benutzer') {
+            // Kleidungsverwaltung und Umschalter alte Kleidungsbereiche
+            li.style.display = 'none';
+        }
+    });
+    // Überschriften ohne sichtbare Einträge ausblenden
+    document.querySelectorAll('.nav-menu .nav-category').forEach(cat => {
+        let el = cat.nextElementSibling, visible = false;
+        while (el && !el.classList.contains('nav-category')) {
+            if (el.style.display !== 'none' && !(el.classList.contains('legacy-clothing') && !document.body.classList.contains('show-legacy-clothing'))) visible = true;
+            el = el.nextElementSibling;
+        }
+        cat.style.display = visible ? '' : 'none';
+    });
+
+    const s = adminSession();
+    const who = document.getElementById('whoAmI');
+    if (who && s.user) {
+        const name = s.user.display_name || s.user.username || '';
+        who.innerHTML = `
+            <div>Angemeldet als <strong>${escapeAccountHtml(name)}</strong></div>
+            <div style="opacity: 0.85;">${ROLE_LABELS[role] || role}</div>
+            <a href="#" onclick="openOwnPasswordDialog(); return false;" style="color: inherit; text-decoration: underline;">🔑 Passwort ändern</a>`;
+    }
+    // außerhalb des Lade-Ereignisses aufrufen (showTab nutzt das aktuelle Ereignis)
+    if (role === 'benutzer') setTimeout(() => showTab('products'), 0);
+}
+document.addEventListener('DOMContentLoaded', applyRolePermissions);
+
+function escapeAccountHtml(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+// Abfragen für Zugänge mit Fehlermeldung des Servers (apiCall zeigt nur den HTTP-Code)
+async function accountsApi(path, method, body) {
+    const t = adminSession().token;
+    const response = await fetch(path, {
+        method: method || 'GET',
+        headers: { 'Content-Type': 'application/json', ...(t ? { 'Authorization': 'Bearer ' + t } : {}) },
+        body: body ? JSON.stringify(body) : undefined
+    });
+    let data = null;
+    try { data = await response.json(); } catch (e) {}
+    if (!response.ok) {
+        let msg = (data && data.error) || `Fehler ${response.status}`;
+        if (response.status === 401 || (response.status === 403 && !t)) msg += ' – bitte abmelden und neu anmelden';
+        throw new Error(msg);
+    }
+    return data;
+}
+
+let accountsCache = [];
+
+async function loadAccounts() {
+    const tbody = document.querySelector('#accountsTable tbody');
+    if (!tbody) return;
+    tbody.innerHTML = '<tr><td colspan="6" style="text-align: center; color: #666;">Lade …</td></tr>';
+    try {
+        accountsCache = await accountsApi('/api/accounts');
+    } catch (e) {
+        tbody.innerHTML = `<tr><td colspan="6" style="text-align: center; color: #e53e3e;">❌ ${escapeAccountHtml(e.message)}</td></tr>`;
+        return;
+    }
+    const myId = (adminSession().user || {}).id;
+    tbody.innerHTML = accountsCache.map(a => {
+        const last = a.last_login ? new Date(a.last_login).toLocaleString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '–';
+        const warn = a.has_hash ? '' : ' <span title="Altes, unverschlüsseltes Passwort – bitte neu setzen" style="color: #c05621;">⚠️ Passwort neu setzen</span>';
+        return `
+            <tr style="${a.active ? '' : 'opacity: 0.5;'}">
+                <td>${escapeAccountHtml(a.display_name || '–')}${a.id === myId ? ' <small>(du)</small>' : ''}</td>
+                <td style="font-family: monospace;">${escapeAccountHtml(a.username)}</td>
+                <td>${ROLE_LABELS[a.role] || escapeAccountHtml(a.role)}</td>
+                <td>${a.active ? '✅ aktiv' : '⛔ gesperrt'}${warn}</td>
+                <td>${last}</td>
+                <td style="white-space: nowrap;">
+                    <button class="btn btn-secondary" style="padding: 5px 10px;" onclick="openAccountDialog(${a.id})">✏️ Bearbeiten</button>
+                </td>
+            </tr>`;
+    }).join('') || '<tr><td colspan="6" style="text-align: center; color: #666;">Keine Zugänge</td></tr>';
+}
+
+// Kleines Dialogfenster (ohne eigenes Modal-HTML)
+function accountOverlay(innerHtml) {
+    const overlay = document.createElement('div');
+    overlay.style.cssText = 'position: fixed; inset: 0; background: rgba(0,0,0,0.5); z-index: 10000; display: flex; align-items: center; justify-content: center; padding: 15px;';
+    overlay.innerHTML = `<div style="background: #fff; border-radius: 10px; padding: 20px; width: 100%; max-width: 440px; max-height: 95vh; overflow-y: auto; color: #222;">${innerHtml}</div>`;
+    document.body.appendChild(overlay);
+    return overlay;
+}
+
+function openAccountDialog(id) {
+    const a = id ? accountsCache.find(x => x.id === id) : null;
+    const isNew = !a;
+    const myId = (adminSession().user || {}).id;
+    const roleOptions = ['admin', 'erweitert', 'benutzer', 'kleidung', 'bartender']
+        .map(r => `<option value="${r}" ${(a ? a.role : 'benutzer') === r ? 'selected' : ''}>${ROLE_LABELS[r]}</option>`).join('');
+    const field = 'width: 100%; padding: 8px; font-size: 1em; box-sizing: border-box; margin: 3px 0 10px;';
+    const overlay = accountOverlay(`
+        <h3 style="margin-top: 0;">${isNew ? '➕ Neuer Zugang' : '✏️ Zugang bearbeiten'}</h3>
+        <label>Name (wird angezeigt, z. B. „Jochen Klemm“)</label>
+        <input id="accName" type="text" style="${field}" value="${escapeAccountHtml(a ? a.display_name || '' : '')}">
+        <label>Benutzername (zum Anmelden, klein, ohne Leerzeichen)</label>
+        <input id="accUser" type="text" autocomplete="off" style="${field}" value="${escapeAccountHtml(a ? a.username : '')}">
+        <label>Rolle</label>
+        <select id="accRole" style="${field}">${roleOptions}</select>
+        <label>${isNew ? 'Passwort (mind. 8 Zeichen)' : 'Neues Passwort (leer lassen = unverändert)'}</label>
+        <input id="accPass" type="password" autocomplete="new-password" style="${field}">
+        <label style="display: flex; align-items: center; gap: 8px; margin-bottom: 12px;">
+            <input id="accActive" type="checkbox" ${!a || a.active ? 'checked' : ''} ${a && a.id === myId ? 'disabled' : ''}> Zugang aktiv (nicht gesperrt)
+        </label>
+        <div id="accError" style="color: #e53e3e; margin-bottom: 10px; display: none;"></div>
+        <div style="display: flex; gap: 8px;">
+            <button class="btn btn-secondary" data-act="cancel" style="flex: 1;">Abbrechen</button>
+            <button class="btn btn-primary" data-act="save" style="flex: 2;">💾 Speichern</button>
+        </div>`);
+    const err = overlay.querySelector('#accError');
+    overlay.querySelector('[data-act="cancel"]').onclick = () => overlay.remove();
+    overlay.querySelector('[data-act="save"]').onclick = async (ev) => {
+        const btn = ev.target;
+        const body = {
+            display_name: overlay.querySelector('#accName').value.trim(),
+            username: overlay.querySelector('#accUser').value.trim().toLowerCase(),
+            role: overlay.querySelector('#accRole').value,
+            active: overlay.querySelector('#accActive').checked,
+            password: overlay.querySelector('#accPass').value
+        };
+        if (!body.username) { err.textContent = 'Bitte einen Benutzernamen eintragen'; err.style.display = 'block'; return; }
+        if (isNew && body.password.length < 8) { err.textContent = 'Passwort: mindestens 8 Zeichen'; err.style.display = 'block'; return; }
+        btn.disabled = true;
+        try {
+            if (isNew) await accountsApi('/api/accounts', 'POST', body);
+            else await accountsApi(`/api/accounts/${a.id}`, 'PUT', body);
+            overlay.remove();
+            showAlert(isNew ? `Zugang „${body.username}“ angelegt` : 'Zugang gespeichert', 'success');
+            loadAccounts();
+        } catch (e) {
+            err.textContent = e.message;
+            err.style.display = 'block';
+            btn.disabled = false;
+        }
+    };
+}
+
+function openOwnPasswordDialog() {
+    const field = 'width: 100%; padding: 8px; font-size: 1em; box-sizing: border-box; margin: 3px 0 10px;';
+    const overlay = accountOverlay(`
+        <h3 style="margin-top: 0;">🔑 Eigenes Passwort ändern</h3>
+        <label>Bisheriges Passwort</label>
+        <input id="pwOld" type="password" autocomplete="current-password" style="${field}">
+        <label>Neues Passwort (mind. 8 Zeichen)</label>
+        <input id="pwNew" type="password" autocomplete="new-password" style="${field}">
+        <label>Neues Passwort wiederholen</label>
+        <input id="pwNew2" type="password" autocomplete="new-password" style="${field}">
+        <div id="pwError" style="color: #e53e3e; margin-bottom: 10px; display: none;"></div>
+        <div style="display: flex; gap: 8px;">
+            <button class="btn btn-secondary" data-act="cancel" style="flex: 1;">Abbrechen</button>
+            <button class="btn btn-primary" data-act="save" style="flex: 2;">💾 Ändern</button>
+        </div>`);
+    const err = overlay.querySelector('#pwError');
+    const fail = msg => { err.textContent = msg; err.style.display = 'block'; };
+    overlay.querySelector('[data-act="cancel"]').onclick = () => overlay.remove();
+    overlay.querySelector('[data-act="save"]').onclick = async (ev) => {
+        const oldPassword = overlay.querySelector('#pwOld').value;
+        const newPassword = overlay.querySelector('#pwNew').value;
+        if (newPassword.length < 8) return fail('Neues Passwort: mindestens 8 Zeichen');
+        if (newPassword !== overlay.querySelector('#pwNew2').value) return fail('Die beiden neuen Passwörter sind verschieden');
+        ev.target.disabled = true;
+        try {
+            await accountsApi('/api/accounts/password', 'POST', { oldPassword, newPassword });
+            overlay.remove();
+            showAlert('Passwort geändert', 'success');
+        } catch (e) {
+            fail(e.message);
+            ev.target.disabled = false;
+        }
+    };
+}
+
 function logoutAdmin() {
     if (confirm('Möchtest du dich wirklich abmelden?')) {
         localStorage.removeItem('adminLogin');

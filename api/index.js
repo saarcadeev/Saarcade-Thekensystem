@@ -196,7 +196,9 @@ function authSecret() {
 function createAuthToken(userId, role) {
     const secret = authSecret();
     if (!secret) return null;
-    const payload = Buffer.from(JSON.stringify({ u: userId, r: role, x: Math.floor(Date.now() / 1000) + AUTH_TOKEN_DAYS * 86400 })).toString('base64url');
+    // Kassen-Gerät bleibt lange angemeldet, persönliche Logins (Backend) höchstens 2 Tage (15.12.2026)
+    const days = role === 'bartender' ? AUTH_TOKEN_DAYS : 2;
+    const payload = Buffer.from(JSON.stringify({ u: userId, r: role, x: Math.floor(Date.now() / 1000) + days * 86400 })).toString('base64url');
     const sig = crypto.createHmac('sha256', secret).update(payload).digest('base64url');
     return `${payload}.${sig}`;
 }
@@ -281,6 +283,28 @@ function giftcardInfo(card) {
 
 const toCents = v => Math.round((parseFloat(v) || 0) * 100);
 
+// ============ ZUGÄNGE / ROLLEN (15.12.2026) ============
+// Rollen: admin (alles + Zugänge), erweitert (alles außer Zugänge), benutzer (Mitglieder/Produkte/Bestand),
+// kleidung (Kleidungsverwaltung), bartender (Kassen-Gerät).
+const BACKEND_ROLES = ['admin', 'erweitert', 'benutzer'];
+
+// Schlüssel prüfen UND aktuellen Stand in der Datenbank (gesperrt? Rolle geändert?) – liefert { id, role } oder null
+async function requireAccount(req, roles) {
+    const token = readAuthToken(req);
+    if (!token) return null;
+    const { data, error } = await supabase.rpc('account_check', { p_id: token.u });
+    if (error) throw error;
+    const row = Array.isArray(data) ? data[0] : data;
+    if (!row || row.active === false) return null;
+    if (roles && !roles.includes(row.role)) return null;
+    return { id: token.u, role: row.role };
+}
+
+// Fehlermeldung aus einer Datenbank-Funktion (raise exception) lesbar weitergeben
+function dbErrorMessage(error) {
+    return (error && (error.message || error.details)) || 'Unbekannter Fehler';
+}
+
 // Haupthandler fÃ¼r alle API-Requests
 module.exports = async (req, res) => {
     // CORS Preflight
@@ -333,8 +357,9 @@ module.exports = async (req, res) => {
                     });
                 }
 
-                // Prüfe Rolle (falls spezifisch angefordert)
-                if (role && loginResult.role !== role) {
+                // Prüfe Rolle (falls angefordert; seit 15.12.2026 auch Liste erlaubter Rollen)
+                const allowedRoles = Array.isArray(role) ? role : (role ? [role] : null);
+                if (allowedRoles && !allowedRoles.includes(loginResult.role)) {
                     return res.status(403).json({ error: 'Keine Berechtigung für diesen Bereich' });
                 }
 
@@ -344,7 +369,8 @@ module.exports = async (req, res) => {
                     user: {
                         id: loginResult.user_id,
                         username: loginResult.username,
-                        role: loginResult.role
+                        role: loginResult.role,
+                        display_name: loginResult.display_name || loginResult.username
                     },
                     // Anmelde-Schlüssel für geschützte Funktionen (pretix-Gutscheine)
                     token: createAuthToken(loginResult.user_id, loginResult.role)
@@ -356,6 +382,47 @@ module.exports = async (req, res) => {
             }
         }
         
+        // ============ ZUGÄNGE VERWALTEN (nur Rolle admin) ============
+        if (path === '/accounts' && method === 'GET') {
+            if (!await requireAccount(req, ['admin'])) return res.status(403).json({ error: 'Nur für Admins' });
+            const { data, error } = await supabase.rpc('account_list');
+            if (error) return res.status(500).json({ error: dbErrorMessage(error) });
+            return res.status(200).json(data || []);
+        }
+
+        if ((path === '/accounts' && method === 'POST') || (pathParts[0] === 'accounts' && /^\d+$/.test(pathParts[1] || '') && method === 'PUT')) {
+            const me = await requireAccount(req, ['admin']);
+            if (!me) return res.status(403).json({ error: 'Nur für Admins' });
+            const b = req.body || {};
+            const id = method === 'PUT' ? parseInt(pathParts[1], 10) : null;
+            // sich selbst nicht aussperren
+            if (id === me.id && (b.active === false || b.role !== 'admin')) {
+                return res.status(400).json({ error: 'Den eigenen Zugang bitte nicht sperren oder herabstufen' });
+            }
+            const { data, error } = await supabase.rpc('account_save', {
+                p_id: id,
+                p_username: b.username,
+                p_display_name: b.display_name || null,
+                p_role: b.role,
+                p_active: b.active !== false,
+                p_password: b.password || null
+            });
+            if (error) return res.status(400).json({ error: dbErrorMessage(error) });
+            return res.status(method === 'POST' ? 201 : 200).json({ success: true, id: data });
+        }
+
+        // Eigenes Passwort ändern (jede angemeldete Rolle)
+        if (path === '/accounts/password' && method === 'POST') {
+            const me = await requireAccount(req, null);
+            if (!me) return res.status(401).json({ error: 'Bitte neu anmelden' });
+            const b = req.body || {};
+            const { error } = await supabase.rpc('account_change_password', {
+                p_id: me.id, p_old: b.oldPassword || '', p_new: b.newPassword || ''
+            });
+            if (error) return res.status(400).json({ error: dbErrorMessage(error) });
+            return res.status(200).json({ success: true });
+        }
+
         // ============ HEALTH CHECK ============
         if (path === '/health') {
             return res.status(200).json({
@@ -1037,7 +1104,7 @@ if (path === '/transactions' && method === 'GET') {
         // POST /pretix/giftcard { code } – Guthaben prüfen (nur angemeldete Kasse/Admin)
         if (path === '/pretix/giftcard' && method === 'POST') {
             if (!process.env.PRETIX_TOKEN) return res.status(503).json({ error: 'pretix ist noch nicht eingerichtet (PRETIX_TOKEN fehlt in Vercel)' });
-            if (!readAuthToken(req, ['bartender', 'admin'])) return res.status(401).json({ error: 'Kasse bitte einmal abmelden und neu anmelden (Anmelde-Schlüssel fehlt)', needLogin: true });
+            if (!readAuthToken(req, ['bartender', 'admin', 'erweitert'])) return res.status(401).json({ error: 'Kasse bitte einmal abmelden und neu anmelden (Anmelde-Schlüssel fehlt)', needLogin: true });
             try {
                 const found = await findGiftcard(req.body && req.body.code);
                 if (found.error) return res.status(found.status).json({ error: found.error });
@@ -1053,7 +1120,7 @@ if (path === '/transactions' && method === 'GET') {
         // Schlägt das Speichern fehl, wird der Betrag in pretix sofort zurückgebucht.
         if (path === '/pretix/redeem' && method === 'POST') {
             if (!process.env.PRETIX_TOKEN) return res.status(503).json({ error: 'pretix ist noch nicht eingerichtet (PRETIX_TOKEN fehlt in Vercel)' });
-            const auth = readAuthToken(req, ['bartender', 'admin']);
+            const auth = readAuthToken(req, ['bartender', 'admin', 'erweitert']);
             if (!auth) return res.status(401).json({ error: 'Kasse bitte einmal abmelden und neu anmelden (Anmelde-Schlüssel fehlt)', needLogin: true });
 
             const body = req.body || {};
@@ -1281,7 +1348,7 @@ if (path === '/transactions' && method === 'GET') {
             const pretixShare = transaction.payment_method === 'pretix' ? (parseFloat(transaction.pretix_amount) || 0) : 0;
             if (pretixShare > 0) {
                 if (!process.env.PRETIX_TOKEN) return res.status(503).json({ error: 'pretix ist nicht eingerichtet – Storno nicht möglich' });
-                if (!readAuthToken(req, ['bartender', 'admin'])) {
+                if (!readAuthToken(req, ['bartender', 'admin', 'erweitert'])) {
                     return res.status(401).json({ error: 'Gutschein-Buchungen nur an einer angemeldeten Kasse stornieren (bitte neu anmelden)' });
                 }
                 try {

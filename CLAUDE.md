@@ -7,7 +7,8 @@ Jochen ist kein Entwickler: Schritte für GitHub Desktop/Supabase konkret erklä
 ## Zuerst lesen
 
 - `KLEIDUNG-PLAN.md` – laufender Umbau der Kleidungsverwaltung (Entscheidungen + Etappen)
-- `ERINNERUNGEN.md` – offene Punkte (u. a. Sicherheit der API, PINs, 1000-Zeilen-Grenze)
+- `ERINNERUNGEN.md` – offene Punkte (u. a. Sicherheit der API, PINs, 1000-Zeilen-Grenze).
+  **Jochen zu Beginn jeder Sitzung an „Restliche API absichern“ erinnern**, bis es erledigt ist.
 
 ## Aufbau
 
@@ -91,6 +92,12 @@ Jochen ist kein Entwickler: Schritte für GitHub Desktop/Supabase konkret erklä
   (Kasse merkt sich das in `localStorage.cashOpeningUsed`, die API prüft zusätzlich Buchungen seit der Übernahme).
   Bei der Übernahme reicht ein Name (kein Vor- und Nachname nötig).
   `barkasse-beleg.js` wird mit `?v=Datum` eingebunden – bei Änderungen Version in kasse.html + admin.html erhöhen.
+- **Persönliche Zugänge + Rollen** (seit 15.12.2026, `ZUGAENGE.md`, SQL `sql/zugaenge.sql`): Tabelle `admins`
+  (display_name, active, last_login), Rollen admin / erweitert / benutzer / kleidung / bartender. Sichere DB-Funktionen
+  `account_list/save/check/change_password` (SECURITY DEFINER, bcrypt). API `/accounts` (nur admin, prüft per
+  `requireAccount` Rolle+Status in der DB), `/accounts/password` (eigenes). `admin.html` blendet Menü je Rolle aus
+  (`roleAllowsTab`, benutzer = users/products/stock); erweitert zählt in `admin-kleidung.html` als Admin.
+  Persönliche Schlüssel gelten 2 Tage, Kasse 400 Tage. Rollen sind erst mit der API-Absicherung wirklich dicht.
 - **pretix-Wertgutscheine** (seit 13.12.2026, Details `PRETIX-GUTSCHEINE.md`, SQL `sql/pretix_gutscheine.sql`):
   Kasse → `POST /api/pretix/giftcard` (prüfen) und `/api/pretix/redeem` (in pretix abbuchen, dann
   `create_transaction_atomic` mit Zahlungsart `pretix`, Spalte `pretix_amount`; bei Fehler Rückbuchung).

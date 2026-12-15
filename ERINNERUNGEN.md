@@ -2,12 +2,30 @@
 
 Notizen für spätere Arbeitssitzungen. Erledigte Punkte bitte löschen.
 
-## Sicherheit der API prüfen (notiert am 30.09.2026)
+## ⚠️ NÄCHSTER GROSSER PUNKT: Restliche API absichern (Jochen hat zugestimmt am 13.12.2026, wartet auf Zeit)
 
-In `api/index.js` scheint die Schnittstelle Anfragen nach dem Login nicht mit einem
-Token zu prüfen, und CORS ist für alle Webseiten freigegeben. Möglicherweise kann
-jemand, der die Adresse kennt, Daten (Mitglieder, Buchungen, SEPA-Liste) abrufen oder
-ändern, ohne angemeldet zu sein. Noch nicht im Detail geprüft.
+**Bei jeder Sitzung daran erinnern, bis erledigt.**
+
+In `api/index.js` prüft die Schnittstelle Anfragen nicht, und CORS ist für alle Webseiten freigegeben.
+Wer die Adresse kennt, kann Mitgliederdaten (Namen, IBAN, Salden, PINs) lesen sowie Buchungen und
+Einstellungen ändern. Seit 13.12.2026 gibt es den HMAC-Anmelde-Schlüssel (`createAuthToken`/`readAuthToken`,
+Header `Authorization: Bearer`) – bisher nur Pflicht für die pretix-Routen.
+
+Bestandsaufnahme (13.12.2026), 78 Routen:
+- `kasse.html` (Rolle bartender) und `admin.html` (admin) schicken den Schlüssel schon mit (`kasseAuthHeader`, admin `apiCall`).
+  Admin: `loadVouchers` nutzt noch `fetch` direkt (ohne Schlüssel).
+- `admin-kleidung.html` (Rollen kleidung/admin) meldet sich über `/api/login` an, schickt den Schlüssel aber noch nicht mit;
+  Bild-Upload per `fetch` direkt.
+- `kleidung.html` (Mitglieder, private Geräte) nur mit gemeinsamem Kleidungs-Passwort (`/check-clothing-password`,
+  Env `CLOTHING_PASSWORD`); lädt `/settings`, `/clothing-items/available`, `/users` (ganze Liste!), `/users/id/…`,
+  `PUT /users/{id}`, `POST /clothing-orders`. Braucht eigene, sparsame Lösung (z. B. Schlüssel nach Kleidungs-Passwort,
+  Mitgliedersuche serverseitig mit wenigen Feldern).
+- Plan: Regeln je Route (öffentlich / Kasse / Admin / Kleidung / Mitglied), zentrale Prüfung im Handler,
+  bei 401 auf die Login-Seite; Kasse-Schlüssel automatisch erneuern (läuft nach 400 Tagen ab).
+- Vorsicht: Geräte mit alter Anmeldung (ohne Schlüssel) würden danach nicht mehr funktionieren – vorher neu anmelden.
+- Seit 15.12.2026 gibt es Rollen (admin/erweitert/benutzer/kleidung/bartender, `ZUGAENGE.md`). Bei der Absicherung
+  je Route die Rolle prüfen; benutzer nur Mitglieder (`/users`), Produkte (`/products`), Bestand (`/stock-movements`),
+  Bilder-Upload. `requireAccount()` prüft Rolle+Status in der DB.
 
 ## Mitglieder-PINs (notiert am 30.09.2026)
 

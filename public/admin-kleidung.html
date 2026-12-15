@@ -786,7 +786,7 @@ async function doLogin() {
         const res = await fetch('/api/login', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({username, password}) });
         const data = await res.json();
         if (!res.ok) { errEl.textContent = '❌ ' + (data.error || 'Anmeldung fehlgeschlagen'); errEl.style.display = 'block'; document.getElementById('loginPassword').value = ''; return; }
-        if (data.user.role !== 'admin' && data.user.role !== 'kleidung') { errEl.textContent = '❌ Keine Berechtigung für diesen Bereich'; errEl.style.display = 'block'; document.getElementById('loginPassword').value = ''; return; }
+        if (data.user.role !== 'admin' && data.user.role !== 'erweitert' && data.user.role !== 'kleidung') { errEl.textContent = '❌ Keine Berechtigung für diesen Bereich'; errEl.style.display = 'block'; document.getElementById('loginPassword').value = ''; return; }
         currentUser = data.user;
         saveSession(currentUser);
         onLoggedIn();
@@ -795,7 +795,7 @@ async function doLogin() {
 
 function doLogout() { clearSession(); try { sessionStorage.removeItem('kleidungVerwaltung'); sessionStorage.removeItem('kleidungTab'); } catch(e) {} currentUser = null; document.getElementById('loginOverlay').style.display = 'flex'; document.getElementById('loginPassword').value = ''; document.getElementById('loginError').style.display = 'none'; }
 
-function isAdmin() { return !!currentUser && currentUser.role === 'admin'; }
+function isAdmin() { return !!currentUser && (currentUser.role === 'admin' || currentUser.role === 'erweitert'); }
 
 function onLoggedIn() {
     document.getElementById('loginOverlay').style.display = 'none';
@@ -2493,7 +2493,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if (!session) {
         try {
             const adminLogin = JSON.parse(localStorage.getItem('adminLogin') || 'null');
-            if (adminLogin && adminLogin.user && adminLogin.user.role === 'admin' &&
+            if (adminLogin && adminLogin.user && (adminLogin.user.role === 'admin' || adminLogin.user.role === 'erweitert') &&
                 (!adminLogin.expires || Date.now() <= adminLogin.expires)) {
                 session = adminLogin.user;
                 saveSession(session);
