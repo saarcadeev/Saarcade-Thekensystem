@@ -27,6 +27,7 @@ Jeder meldet sich im Backend mit eigenem Benutzernamen an. Verwaltet wird das im
 
 - Sperren statt löschen: gesperrte Zugänge bleiben zur Nachvollziehbarkeit in der Liste.
 - Es bleibt immer mindestens ein aktiver Admin; den eigenen Zugang kann man nicht sperren oder herabstufen.
+- „🔑 Passwort ändern“ gibt es links oben im Admin und als 🔑-Knopf oben in der Kleidungsverwaltung. Passwort vergessen: ein Admin setzt unter Zugänge ein neues.
 - Persönliche Logins gelten 24 Stunden (danach neu anmelden), das Kassen-Gerät bleibt angemeldet.
 - Benutzernamen: klein, 3–30 Zeichen; beim Anmelden ist Groß/Klein egal. Passwörter mind. 8 Zeichen, nur verschlüsselt gespeichert.
 

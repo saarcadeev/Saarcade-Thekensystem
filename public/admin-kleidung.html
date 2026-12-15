@@ -314,6 +314,7 @@
         </div>
         <div class="header-actions">
             <div class="user-badge" id="userBadge">–</div>
+            <button class="logout-btn" onclick="openOwnPasswordDialog()" title="Eigenes Passwort ändern">🔑</button>
             <button class="logout-btn" onclick="doLogout()">Abmelden</button>
         </div>
     </div>
@@ -787,7 +788,7 @@ async function doLogin() {
         const data = await res.json();
         if (!res.ok) { errEl.textContent = '❌ ' + (data.error || 'Anmeldung fehlgeschlagen'); errEl.style.display = 'block'; document.getElementById('loginPassword').value = ''; return; }
         if (data.user.role !== 'admin' && data.user.role !== 'erweitert' && data.user.role !== 'kleidung') { errEl.textContent = '❌ Keine Berechtigung für diesen Bereich'; errEl.style.display = 'block'; document.getElementById('loginPassword').value = ''; return; }
-        currentUser = data.user;
+        currentUser = Object.assign({}, data.user, { token: data.token || null }); // Anmelde-Schlüssel fürs Passwort-Ändern
         saveSession(currentUser);
         onLoggedIn();
     } catch(e) { errEl.textContent = '❌ Verbindungsfehler'; errEl.style.display = 'block'; }
@@ -797,9 +798,57 @@ function doLogout() { clearSession(); try { sessionStorage.removeItem('kleidungV
 
 function isAdmin() { return !!currentUser && (currentUser.role === 'admin' || currentUser.role === 'erweitert'); }
 
+// Eigenes Passwort ändern (15.12.2026) – gleiche Schnittstelle wie im Admin
+function openOwnPasswordDialog() {
+    if (!currentUser) return;
+    const field = 'width: 100%; padding: 12px; font-size: 16px; box-sizing: border-box; margin: 4px 0 12px; border: 1px solid #ccc; border-radius: 8px;';
+    const btn = 'padding: 12px; font-size: 1em; border: none; border-radius: 8px; cursor: pointer; font-weight: 600;';
+    const overlay = document.createElement('div');
+    overlay.style.cssText = 'position: fixed; inset: 0; background: rgba(0,0,0,0.5); z-index: 10000; display: flex; align-items: center; justify-content: center; padding: 15px;';
+    overlay.innerHTML = `<div style="background: #fff; border-radius: 12px; padding: 20px; width: 100%; max-width: 420px; max-height: 95vh; overflow-y: auto; color: #222;">
+        <h3 style="margin-top: 0;">🔑 Eigenes Passwort ändern</h3>
+        <label>Bisheriges Passwort</label>
+        <input id="pwOld" type="password" autocomplete="current-password" style="${field}">
+        <label>Neues Passwort (mind. 8 Zeichen)</label>
+        <input id="pwNew" type="password" autocomplete="new-password" style="${field}">
+        <label>Neues Passwort wiederholen</label>
+        <input id="pwNew2" type="password" autocomplete="new-password" style="${field}">
+        <div id="pwError" style="color: #e53e3e; margin-bottom: 10px; display: none;"></div>
+        <div style="display: flex; gap: 8px;">
+            <button data-act="cancel" style="${btn} flex: 1; background: #e2e8f0;">Abbrechen</button>
+            <button data-act="save" style="${btn} flex: 2; background: #667eea; color: #fff;">💾 Ändern</button>
+        </div></div>`;
+    document.body.appendChild(overlay);
+    const err = overlay.querySelector('#pwError');
+    const fail = msg => { err.textContent = msg; err.style.display = 'block'; };
+    overlay.querySelector('[data-act="cancel"]').onclick = () => overlay.remove();
+    overlay.querySelector('[data-act="save"]').onclick = async (ev) => {
+        const oldPassword = overlay.querySelector('#pwOld').value;
+        const newPassword = overlay.querySelector('#pwNew').value;
+        if (newPassword.length < 8) return fail('Neues Passwort: mindestens 8 Zeichen');
+        if (newPassword !== overlay.querySelector('#pwNew2').value) return fail('Die beiden neuen Passwörter sind verschieden');
+        if (!currentUser.token) return fail('Bitte einmal abmelden und neu anmelden, dann noch einmal versuchen');
+        ev.target.disabled = true;
+        try {
+            const res = await fetch('/api/accounts/password', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + currentUser.token },
+                body: JSON.stringify({ oldPassword, newPassword })
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) throw new Error((data.error || 'Fehler ' + res.status) + (res.status === 401 ? ' (abmelden und neu anmelden)' : ''));
+            overlay.remove();
+            alert('✅ Passwort geändert');
+        } catch (e) {
+            fail(e.message);
+            ev.target.disabled = false;
+        }
+    };
+}
+
 function onLoggedIn() {
     document.getElementById('loginOverlay').style.display = 'none';
-    document.getElementById('userBadge').textContent = '👤 ' + currentUser.username + (isAdmin() ? ' (Admin)' : '');
+    document.getElementById('userBadge').textContent = '👤 ' + (currentUser.display_name || currentUser.username) + (isAdmin() ? ' (Admin)' : '');
     // Verwaltung (Artikel, Bestellungen, Abzurechnen) nur für Admins
     document.querySelectorAll('[data-admin]').forEach(el => el.style.display = isAdmin() ? '' : 'none');
     document.getElementById('addFreeShirtSection').style.display = isAdmin() ? 'block' : 'none';
@@ -2495,7 +2544,7 @@ document.addEventListener('DOMContentLoaded', () => {
             const adminLogin = JSON.parse(localStorage.getItem('adminLogin') || 'null');
             if (adminLogin && adminLogin.user && (adminLogin.user.role === 'admin' || adminLogin.user.role === 'erweitert') &&
                 (!adminLogin.expires || Date.now() <= adminLogin.expires)) {
-                session = adminLogin.user;
+                session = Object.assign({}, adminLogin.user, { token: adminLogin.token || null });
                 saveSession(session);
             }
         } catch (e) {}
