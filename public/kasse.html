@@ -1811,6 +1811,13 @@ const additionalCSS = `
             #cashCountModal .cc-sigs { grid-column: 1 / -1; }
             #cashCountModal .cc-top { grid-template-columns: 1fr; }
         }
+        /* Warenkorb kompakter (16.12.2026): mehr Platz für die Artikel */
+        .cart-actions { gap: 6px !important; }
+        .cart-actions > div { gap: 6px !important; }
+        .cart-actions .btn { padding: 9px 10px; font-size: 0.95em; }
+        #cartTotal .cart-total { padding: 8px 10px; margin-top: 6px; }
+        .pay-alt-row { display: flex; gap: 6px; }
+        .pay-alt-row .btn { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
         `;
         
     </style>
@@ -1950,12 +1957,15 @@ try {
                         <button class="btn btn-danger" onclick="clearCart()" id="clearBtn" disabled style="flex: 1;">🗑️ Leeren</button>
                         <button class="btn" onclick="resetSession()" style="flex: 1;">🔄 Reset</button>
                     </div>
-                    <button class="btn" onclick="openCardPayment()" id="cardPayBtn" style="display: none; background: #2b6cb0; color: white;">
-                        💳 Mit Karte bezahlen (SumUp)
-                    </button>
-                    <button class="btn" onclick="openPretixModal()" id="pretixPayBtn" style="display: none; background: #6b46c1; color: white;">
-                        🎟️ Mit pretix-Gutschein bezahlen
-                    </button>
+                    <!-- Karte + Gutschein nebeneinander (16.12.2026) -->
+                    <div class="pay-alt-row" id="payAltRow" style="display: none;">
+                        <button class="btn" onclick="openCardPayment()" id="cardPayBtn" style="display: none; background: #2b6cb0; color: white;">
+                            💳 Karte
+                        </button>
+                        <button class="btn" onclick="openPretixModal()" id="pretixPayBtn" style="display: none; background: #6b46c1; color: white;">
+                            🎟️ Gutschein
+                        </button>
+                    </div>
                     <button class="btn" onclick="openCardSettlementModal()" id="cardSettleBtn" style="display: none; background: #2b6cb0; color: white;">
                         💳 Mitgliedskonto per Karte ausgleichen
                     </button>
@@ -3505,8 +3515,18 @@ function updateCartView() {
         cardBtn.style.display = (cart.length > 0 && isBartender) ? 'block' : 'none';
         cardBtn.disabled = !!isProcessing;
     }
+    if (isBartender) {
+        try { localStorage.setItem('lastBartender', JSON.stringify({ id: currentUser.id, name: `${currentUser.first_name || ''} ${currentUser.last_name || ''}`.trim() })); } catch (e) {}
+    }
+    const payAltRow = document.getElementById('payAltRow');
+    if (payAltRow) payAltRow.style.display = (cart.length > 0 && isBartender) ? 'flex' : 'none';
+    // Kontoausgleich: Barkeeper für beliebige Mitglieder, angemeldetes Mitglied für sich selbst (mit Barkeeper-PIN)
     const settleBtn = document.getElementById('cardSettleBtn');
-    if (settleBtn) settleBtn.style.display = (cart.length === 0 && isBartender) ? 'block' : 'none';
+    if (settleBtn) {
+        const isMember = !!(currentUser && currentUser.role === 'member');
+        settleBtn.style.display = (cart.length === 0 && (isBartender || isMember)) ? 'block' : 'none';
+        settleBtn.textContent = isMember ? '💳 Mein Konto per Karte ausgleichen' : '💳 Mitgliedskonto per Karte ausgleichen';
+    }
 
     if (cart.length === 0) {
         cartItemsEl.innerHTML = '<div style="text-align: center; color: #666; padding: 20px;">Warenkorb ist leer</div>';
@@ -3566,9 +3586,8 @@ function updateCartView() {
     const processingClass = isProcessing ? ' processing' : '';
     cartTotalEl.innerHTML = `
         <div class="cart-total${processingClass}">
-            <div style="font-size: 1.2em; font-weight: bold; letter-spacing: 1px; margin-bottom: 6px;">CHECKOUT</div>
-            <div>Gesamt: ${total.toFixed(2)}€</div>
-            <div style="font-size: 0.9em; margin-top: 6px;">Neuer Saldo: ${newBalance.toFixed(2)}€</div>
+            <div style="font-size: 1.15em; font-weight: bold; letter-spacing: 1px; margin-bottom: 2px;">CHECKOUT · ${total.toFixed(2)}€</div>
+            <div style="font-size: 0.85em;">Neuer Saldo: ${newBalance.toFixed(2)}€</div>
             ${isProcessing ? '<div style="font-size: 0.8em; margin-top: 6px;">⏳ Verarbeite...</div>' : ''}
         </div>
     `;
@@ -6872,6 +6891,11 @@ async function confirmCardPayment() {
     const state = cardPayState;
     if (!state || state.done || state.busy) return;
     state.busy = true;
+    if (state.mode === 'settlement') {
+        state.bartender = cardSettlementBartender();
+        if (!state.bartender) { state.busy = false; cardPayMessage('❌ Kein Barkeeper-Konto gefunden – bitte am Barkeeper-Konto buchen', '#e53e3e'); return; }
+        if (currentUser.role !== 'bartender' && !(await checkBartenderPinForSettlement())) { state.busy = false; return; }
+    }
     const confirmBtn = document.getElementById('cardPayConfirmBtn');
     const cancelBtn = document.getElementById('cardPayCancelBtn');
     confirmBtn.disabled = true;
@@ -6882,11 +6906,15 @@ async function confirmCardPayment() {
             const result = await pretixApi('/api/card-settlement', {
                 memberId: state.member.id,
                 amount: state.amount,
-                bartenderId: currentUser.id,
-                bartenderName: `${currentUser.first_name} ${currentUser.last_name}`
+                bartenderId: state.bartender.id,
+                bartenderName: state.bartender.name
             });
             const idx = users.findIndex(u => u.id === state.member.id);
             if (idx !== -1 && result.newBalance !== undefined) users[idx].balance = result.newBalance;
+            if (currentUser && currentUser.id === state.member.id && result.newBalance !== undefined) {
+                currentUser.balance = result.newBalance;
+                updateUserInfo();
+            }
             markSaleAfterCashOpening();
             state.done = true;
             cardPayMessage(`<div style="text-align: center;"><div style="font-size: 1.3em; color: #2f855a; font-weight: bold;">✅ ${cardEuro(state.amount)} gutgeschrieben</div>
@@ -6936,7 +6964,7 @@ async function confirmCardPayment() {
 let csState = null;
 
 function openCardSettlementModal() {
-    if (!currentUser || currentUser.role !== 'bartender') return;
+    if (!currentUser || (currentUser.role !== 'bartender' && currentUser.role !== 'member')) return;
     if (cart.length) { showStatus('Bitte zuerst den Warenkorb abschließen oder leeren', 'error'); return; }
     csState = { member: null, amountText: '' };
     document.getElementById('csSearch').value = '';
@@ -6946,7 +6974,43 @@ function openCardSettlementModal() {
     document.getElementById('csError').textContent = '';
     renderCardSettlementMembers();
     document.getElementById('cardSettlementModal').style.display = 'block';
+    if (currentUser.role === 'member') {
+        // Mitglied gleicht das eigene Konto aus – keine Suche
+        csSelectMember(currentUser.id);
+        return;
+    }
     setTimeout(() => openKeyboardFor(document.getElementById('csSearch')), 50);
+}
+
+// Welches Barkeeper-Konto hat kassiert? Beim Mitglieder-Login: zuletzt an diesem Gerät benutzter Barkeeper
+function cardSettlementBartender() {
+    if (currentUser && currentUser.role === 'bartender') {
+        return { id: currentUser.id, name: `${currentUser.first_name} ${currentUser.last_name}` };
+    }
+    try {
+        const last = JSON.parse(localStorage.getItem('lastBartender') || 'null');
+        if (last && last.id) return last;
+    } catch (e) {}
+    const b = (users || []).find(u => u.role === 'bartender');
+    return b ? { id: b.id, name: `${b.first_name || ''} ${b.last_name || ''}`.trim() } : null;
+}
+
+// Mitglied am eigenen Konto: Barkeeper bestätigt die Kartenzahlung mit der Barkeeper-PIN (wie beim Storno)
+async function checkBartenderPinForSettlement() {
+    const pin = prompt('🔒 Barkeeper: Kartenzahlung erfolgreich? Bitte Barkeeper-PIN eingeben:');
+    if (!pin) return false;
+    let correctPin = '0814';
+    try {
+        const settings = await apiCall('/api/settings');
+        correctPin = settings.bartender_pin || '0814';
+    } catch (e) {
+        console.warn('Einstellungen nicht geladen, Standard-PIN');
+    }
+    if (pin !== correctPin) {
+        showStatus('❌ Falsche PIN', 'error');
+        return false;
+    }
+    return true;
 }
 
 function closeCardSettlementModal() {
@@ -6972,7 +7036,7 @@ function renderCardSettlementMembers() {
 }
 
 function csSelectMember(id) {
-    const u = users.find(x => x.id === id);
+    const u = users.find(x => x.id === id) || (currentUser && currentUser.id === id ? currentUser : null);
     if (!u || !csState) return;
     const bal = parseFloat(u.balance) || 0;
     csState.member = { id: u.id, name: `${u.first_name || ''} ${u.last_name || ''}`.trim(), balance: bal };

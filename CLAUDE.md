@@ -113,7 +113,9 @@ Jochen ist kein Entwickler: Schritte für GitHub Desktop/Supabase konkret erklä
   und Zahlungsart-Dialog. Kassenabschluss lädt mit `include_booked=true`; Kassensoll nur bar; `system_breakdown`
   `card_total/card_count/card_settlement_total/_count`; Beleg-Produktzeilen `card_total` (vom Bargeld je Steuersatz
   abgezogen), Block „Unbar – nicht in der Barkasse“. Storno einer Kartenzahlung: Erstattung von Hand in der SumUp-App.
-  Kein Karte + bar gemischt (Absprache mit Jochen).
+  Kein Karte + bar gemischt (Absprache mit Jochen). Angemeldetes Mitglied kann eigenes Konto ausgleichen (Knopf bei
+  leerem Warenkorb), Bestätigung mit Barkeeper-PIN; booked_by = `localStorage.lastBartender` (zuletzt am Gerät
+  benutzter Barkeeper). SumUp zahlt werktags aufs Vereinskonto aus (kein SumUp-Geschäftskonto).
 - Produktkategorie **„sonstiges“** (seit 14.12.2026, `sql/kategorie_sonstiges.sql`) ersetzt „geschenkgutscheine“:
   Gutscheine, Tickets usw. Kasse-Knopf „📦 Sonstiges“ zeigt zusätzlich `verzehrkarten`/`restzahlungen` (nur mit
   Verzehrkarten-Freischaltung) – diese behalten ihre Kategorie, weil der Kassenabschluss daran hängt.
