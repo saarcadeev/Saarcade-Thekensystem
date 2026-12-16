@@ -109,7 +109,7 @@
         (transactions || []).forEach(t => {
             if (!t || t.cancelled) return;
             const method = t.payment_method;
-            if (method !== 'cash' && method !== 'voucher_card' && method !== 'voucher_refund' && method !== 'pretix') return;
+            if (method !== 'cash' && method !== 'voucher_card' && method !== 'voucher_refund' && method !== 'pretix' && method !== 'card') return;
             const product = byId[t.product_id];
             const isRefund = method === 'voucher_refund';
             const baseName = t.product_name || (product && product.name) || 'Unbekanntes Produkt';
@@ -119,7 +119,7 @@
             const quantity = (parseInt(t.quantity, 10) || 1) * (isRefund ? -1 : 1);
             const group = (!isRefund && product && product.category === 'tickets') ? 'tickets' : null;
             const key = `${name}|${rate}|${group || ''}`;
-            if (!rows[key]) rows[key] = { name, quantity: 0, total: 0, tax_rate: rate, voucher_total: 0, pretix_total: 0 };
+            if (!rows[key]) rows[key] = { name, quantity: 0, total: 0, tax_rate: rate, voucher_total: 0, pretix_total: 0, card_total: 0 };
             if (group) rows[key].group = group;
             rows[key].quantity += quantity;
             rows[key].total = Math.round((rows[key].total + amount) * 100) / 100;
@@ -131,6 +131,11 @@
                 const share = Math.min(Math.max(parseFloat(t.pretix_amount) || 0, 0), amount);
                 rows[key].pretix_total = Math.round(((rows[key].pretix_total || 0) + share) * 100) / 100;
             }
+            // Kartenzahlung SumUp (16.12.2026): Umsatz zum Steuersatz des Produkts, Kartenanteil kein Bargeld
+            if (method === 'card' || (method === 'pretix' && parseFloat(t.card_amount) > 0)) {
+                const cardShare = method === 'card' ? amount : Math.min(Math.max(parseFloat(t.card_amount) || 0, 0), amount);
+                rows[key].card_total = Math.round(((rows[key].card_total || 0) + cardShare) * 100) / 100;
+            }
         });
         return Object.values(rows).sort((a, b) => a.name.localeCompare(b.name, 'de'));
     }
@@ -140,12 +145,13 @@
         const rows = {};
         lists.forEach(list => (list || []).forEach(r => {
             const key = `${r.name}|${r.tax_rate}|${r.group || ''}`;
-            if (!rows[key]) rows[key] = { name: r.name, quantity: 0, total: 0, tax_rate: r.tax_rate, voucher_total: 0, pretix_total: 0 };
+            if (!rows[key]) rows[key] = { name: r.name, quantity: 0, total: 0, tax_rate: r.tax_rate, voucher_total: 0, pretix_total: 0, card_total: 0 };
             if (r.group) rows[key].group = r.group;
             rows[key].quantity += r.quantity || 0;
             rows[key].total = Math.round((rows[key].total + (parseFloat(r.total) || 0)) * 100) / 100;
             rows[key].voucher_total = Math.round((rows[key].voucher_total + (parseFloat(r.voucher_total) || 0)) * 100) / 100;
             rows[key].pretix_total = Math.round((rows[key].pretix_total + (parseFloat(r.pretix_total) || 0)) * 100) / 100;
+            rows[key].card_total = Math.round((rows[key].card_total + (parseFloat(r.card_total) || 0)) * 100) / 100;
         }));
         return Object.values(rows).sort((a, b) => a.name.localeCompare(b.name, 'de'));
     }
@@ -207,13 +213,33 @@
         (rows || []).forEach(r => {
             const group = rowGroup(r);
             // mit Verzehrkarte bezahlte Produkte brachten kein Bargeld (Geld kam beim Kartenverkauf, 0 %)
-            cash[group] += (parseFloat(r.total) || 0) - (parseFloat(r.voucher_total) || 0) - (parseFloat(r.pretix_total) || 0);
+            cash[group] += (parseFloat(r.total) || 0) - (parseFloat(r.voucher_total) || 0) - (parseFloat(r.pretix_total) || 0) - (parseFloat(r.card_total) || 0);
         });
         Object.keys(cash).forEach(k => { cash[k] = Math.round(cash[k] * 100) / 100; });
         const surplus = Math.round(scope.reduce((s, x) => s + Math.max(parseFloat(x.difference) || 0, 0), 0) * 100) / 100;
         const shortage = Math.round(scope.reduce((s, x) => s + Math.max(-(parseFloat(x.difference) || 0), 0), 0) * 100) / 100;
         const system = Math.round(scope.reduce((s, x) => s + (parseFloat(x.revenue_system) || 0), 0) * 100) / 100;
-        return { cash, surplus, shortage, system, hasRows: Array.isArray(rows) };
+        return { cash, surplus, shortage, system, hasRows: Array.isArray(rows), nonCash: nonCashFigures(scope) };
+    }
+
+    // Unbare Zahlungen (16.12.2026): Karte (SumUp, inkl. Kontoausgleich von Mitgliedern) und pretix-Gutscheine
+    function nonCashFigures(closings) {
+        const sum = key => Math.round((closings || []).reduce((s, x) => s + (parseFloat((x && x.system_breakdown || {})[key]) || 0), 0) * 100) / 100;
+        const card = sum('card_total');
+        const settlement = sum('card_settlement_total');
+        return { card, settlement, cardAll: Math.round((card + settlement) * 100) / 100, pretix: sum('pretix_total') };
+    }
+
+    function nonCashBlock(n) {
+        if (!n || (!n.cardAll && !n.pretix)) return '';
+        return `
+        <table class="result" style="margin-top: 6px;">
+            <tr><td colspan="2"><strong>Unbar – nicht in der Barkasse</strong></td></tr>
+            ${n.card ? `<tr><td>Verkäufe per Karte (SumUp)</td><td class="num">${euro(n.card)}</td></tr>` : ''}
+            ${n.settlement ? `<tr><td>Kontoausgleich Mitglieder per Karte</td><td class="num">${euro(n.settlement)}</td></tr>` : ''}
+            ${n.card && n.settlement ? `<tr class="sep"><td>Kartenzahlungen gesamt (= SumUp-Bericht)</td><td class="num">${euro(n.cardAll)}</td></tr>` : ''}
+            ${n.pretix ? `<tr><td>pretix-Gutscheine eingelöst</td><td class="num">${euro(n.pretix)}</td></tr>` : ''}
+        </table>`;
     }
 
     // Kasten „Eintragungen Kassenwart“. t = { oldBalance, donations } aus dem Admin; ohne t bleiben die Felder leer.
@@ -248,6 +274,7 @@
             <tr class="sep"><td>= Barkassenbestand neu</td>${field(newBalance)}</tr>
         </table>
         ${mismatch ? `<p class="small">Hinweis: Einnahmen nach Steuersatz ${euro(cashSum)}, laut Tablet ${euro(f.system)} – bitte prüfen.</p>` : ''}
+        ${(f.nonCash.cardAll || f.nonCash.pretix) ? `<p class="small">Nicht in der Barkasse (nur Bareinnahmen oben):${f.nonCash.cardAll ? ` Kartenzahlungen SumUp ${euro(f.nonCash.cardAll)}${f.nonCash.settlement ? ` (davon Kontoausgleich Mitglieder ${euro(f.nonCash.settlement)})` : ''} – kommen per Auszahlung aufs Bankkonto;` : ''}${f.nonCash.pretix ? ` pretix-Gutscheine ${euro(f.nonCash.pretix)};` : ''}</p>` : ''}
         <table class="treasurer-sign">
             <tr>
                 <td>${filled ? today : ''}<div class="line">Datum</div></td>
@@ -274,7 +301,7 @@
         const labels = { '19': 'Getränke<br>19 %', '7': 'Speisen<br>7 %', 'tickets': 'Tickets<br>7 %', '0': 'Gutscheine<br>0 %' };
         const sums = { '19': 0, '7': 0, 'tickets': 0, '0': 0 };
         const taxes = { '19': 0, '7': 0, 'tickets': 0, '0': 0 };
-        let qtySum = 0, totalSum = 0, voucherSum = 0, pretixSum = 0;
+        let qtySum = 0, totalSum = 0, voucherSum = 0, pretixSum = 0, cardSum = 0;
         const body = rows.map(r => {
             const rate = rowGroup(r);
             const total = parseFloat(r.total) || 0;
@@ -285,6 +312,7 @@
             totalSum += total;
             voucherSum += parseFloat(r.voucher_total) || 0;
             pretixSum += parseFloat(r.pretix_total) || 0;
+            cardSum += parseFloat(r.card_total) || 0;
             return `
                 <tr>
                     <td>${escapeHtml(r.name)}</td>
@@ -312,6 +340,7 @@
         </table>
         ${voucherSum ? `<p class="small" style="margin-top: 6px;">davon mit Verzehrkarte bezahlt: ${euro(voucherSum)} (kein Bargeld – das Geld kam beim Kartenverkauf in die Kasse)</p>` : ''}
         ${pretixSum ? `<p class="small" style="margin-top: 6px;">davon mit pretix-Gutschein bezahlt: ${euro(pretixSum)} (kein Bargeld – der Gutschein wurde über pretix verkauft)</p>` : ''}
+        ${cardSum ? `<p class="small" style="margin-top: 6px;">davon per Karte bezahlt (SumUp): ${euro(Math.round(cardSum * 100) / 100)} (kein Bargeld – kommt per Auszahlung aufs Bankkonto)</p>` : ''}
         ` : '<p>Keine Verkäufe gebucht.</p>'}`;
     }
 
@@ -488,12 +517,14 @@
         <tr><td class="small" colspan="2">
             davon Barverkäufe ${euro(b.cash_sales_total)} (${b.cash_sales_count || 0} Buchungen)${b.voucher_sales_count ? `,
             Verzehrkarten ${euro(b.voucher_sales_total)} (${b.voucher_sales_count})` : ''}${b.voucher_refunds_count ? `, Rückgaben −${euro(b.voucher_refunds_total)} (${b.voucher_refunds_count})` : ''}${b.pretix_count ? `;
-            außerdem mit pretix-Gutschein bezahlt ${euro(b.pretix_total)} (${b.pretix_count}, kein Bargeld)` : ''}
+            außerdem mit pretix-Gutschein bezahlt ${euro(b.pretix_total)} (${b.pretix_count}, kein Bargeld)` : ''}${b.card_count ? `;
+            per Karte bezahlt ${euro(b.card_total)} (${b.card_count}, kein Bargeld)` : ''}
         </td></tr>
         <tr class="sep"><td>Differenz (+/-)</td><td class="num">${signed(diff)}</td></tr>
         ${extraRows}
     </table>
     <div class="note">${diffNote}</div>
+    ${nonCashBlock(nonCashFigures([c]))}
         </div>
     </div>
 

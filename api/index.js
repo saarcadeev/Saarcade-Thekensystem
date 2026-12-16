@@ -580,7 +580,7 @@ const { data: unbilledTransactions } = await supabase
     .select('total')
     .is('billing_id', null)
     .eq('cancelled', false)
-    .neq('payment_method', 'manual_booking');
+    .not('payment_method', 'in', '(manual_booking,card_settlement)');
 
                 // Mitglieder mit negativem Saldo (offener Betrag)
                 const membersWithDebt = allUsers ? allUsers.filter(u => u.balance < 0).length : 0;
@@ -1020,6 +1020,8 @@ if (path === '/transactions' && method === 'GET') {
             return res.status(400).json({ error: 'Ungültige Benutzer-ID' });
         }
         const unbilledOnly = url.searchParams.get('unbilled') === 'true';
+        // Kassenabschluss: auch Kontoausgleiche per Karte, die dieser Barkeeper kassiert hat (booked_by)
+        const includeBooked = url.searchParams.get('include_booked') === 'true';
         // Optional: nur Buchungen nach diesem Zeitpunkt (Barkasse: seit der letzten Abrechnung)
         const since = url.searchParams.get('since');
         if (since && isNaN(Date.parse(since))) {
@@ -1037,9 +1039,11 @@ if (path === '/transactions' && method === 'GET') {
             let userQuery = supabase
                 .from('transactions')
                 .select('*')
-                .eq('user_id', userId)
                 .order('created_at', { ascending: false })
                 .range(from, from + pageSize - 1);
+            userQuery = includeBooked
+                ? userQuery.or(`user_id.eq.${userId},booked_by.eq.${userId}`)
+                : userQuery.eq('user_id', userId);
 
             if (unbilledOnly) {
                 userQuery = userQuery.is('billing_id', null).not('is_billed', 'is', true);
@@ -1151,6 +1155,8 @@ if (path === '/transactions' && method === 'GET') {
 
             const ref = crypto.randomUUID();
             const amount = (amountCents / 100).toFixed(2);
+            // Rest bar (Standard) oder per Karte am SumUp-Terminal (16.12.2026)
+            const restByCard = body.restMethod === 'card' && totalCents > amountCents;
             const itemCount = items.reduce((s, it) => s + (parseInt(it.quantity, 10) || 1), 0);
 
             // 1. In pretix abbuchen
@@ -1182,6 +1188,7 @@ if (path === '/transactions' && method === 'GET') {
                     price: it.price,
                     total: it.total,
                     pretixAmount: share / 100,
+                    cardAmount: restByCard ? (Math.max(toCents(it.total), 0) - share) / 100 : 0,
                     pretixGiftcardId: info.id,
                     pretixCodeHint: info.codeHint,
                     pretixRef: ref
@@ -1216,12 +1223,51 @@ if (path === '/transactions' && method === 'GET') {
             return res.status(201).json({
                 ...data,
                 pretixAmount: amountCents / 100,
-                cashAmount: (totalCents - amountCents) / 100,
+                cashAmount: restByCard ? 0 : (totalCents - amountCents) / 100,
+                cardAmount: restByCard ? (totalCents - amountCents) / 100 : 0,
                 remainingValue: remaining,
                 testmode: info.testmode,
                 codeHint: info.codeHint,
                 ref
             });
+        }
+
+        // POST /card-settlement { memberId, amount, bartenderId } – Mitglied gleicht sein Konto an der Theke
+        // per Karte (SumUp) aus (16.12.2026). Gutschrift auf dem Mitglied, booked_by = Barkeeper-Konto.
+        if (path === '/card-settlement' && method === 'POST') {
+            const auth = readAuthToken(req, ['bartender', 'admin', 'erweitert']);
+            if (!auth) return res.status(401).json({ error: 'Kasse bitte einmal abmelden und neu anmelden (Anmelde-Schlüssel fehlt)', needLogin: true });
+            const b = req.body || {};
+            const memberId = parseInt(b.memberId, 10);
+            const bartenderId = parseInt(b.bartenderId, 10);
+            const cents = toCents(b.amount);
+            if (!memberId || !bartenderId) return res.status(400).json({ error: 'Mitglied oder Barkeeper fehlt' });
+            if (cents <= 0 || cents > 100000) return res.status(400).json({ error: 'Betrag muss zwischen 0,01 € und 1.000 € liegen' });
+            const { data: member, error: memberError } = await supabase
+                .from('users').select('id, first_name, last_name, role').eq('id', memberId).single();
+            if (memberError || !member) return res.status(404).json({ error: 'Mitglied nicht gefunden' });
+            if (member.role === 'bartender') return res.status(400).json({ error: 'Kontoausgleich nur für Mitglieder' });
+            const amount = cents / 100;
+            const { data, error } = await supabase.rpc('create_transaction_atomic', {
+                p_user_id: memberId,
+                p_user_name: `${member.first_name || ''} ${member.last_name || ''}`.trim(),
+                p_items: [{
+                    productId: null,
+                    productName: `Kontoausgleich per Karte (Theke: ${String(b.bartenderName || 'Barkeeper').slice(0, 60)})`,
+                    quantity: 1,
+                    price: -amount,
+                    total: -amount,
+                    bookedBy: bartenderId
+                }],
+                p_payment_method: 'card_settlement',
+                p_retried: false,
+                p_original_timestamp: null
+            });
+            if (error) {
+                console.error('card settlement failed:', error);
+                return res.status(500).json({ error: 'Kontoausgleich konnte nicht gespeichert werden: ' + (error.message || '') });
+            }
+            return res.status(201).json({ ...data, amount });
         }
 
         // POST /transactions - Neue Transaktion erstellen
@@ -1231,6 +1277,9 @@ if (path === '/transactions' && method === 'GET') {
             // pretix-Gutscheine nur über /pretix/redeem (dort wird zuerst in pretix abgebucht)
             if (transactionData && transactionData.paymentMethod === 'pretix') {
                 return res.status(400).json({ error: 'pretix-Zahlungen nur über /api/pretix/redeem' });
+            }
+            if (transactionData && transactionData.paymentMethod === 'card_settlement') {
+                return res.status(400).json({ error: 'Kontoausgleich per Karte nur über /api/card-settlement' });
             }
             
             console.log('📝 Transaction request:', {
@@ -1346,6 +1395,9 @@ if (path === '/transactions' && method === 'GET') {
 
             // pretix-Gutschein: Anteil zuerst in pretix zurückbuchen (nur mit Anmelde-Schlüssel)
             const pretixShare = transaction.payment_method === 'pretix' ? (parseFloat(transaction.pretix_amount) || 0) : 0;
+            // Kartenanteil (SumUp) ging nicht in die Barkasse – Erstattung erfolgt am Terminal / in der SumUp-App
+            const cardShare = (transaction.payment_method === 'card' || transaction.payment_method === 'pretix')
+                ? (parseFloat(transaction.card_amount) || 0) : 0;
             if (pretixShare > 0) {
                 if (!process.env.PRETIX_TOKEN) return res.status(503).json({ error: 'pretix ist nicht eingerichtet – Storno nicht möglich' });
                 if (!readAuthToken(req, ['bartender', 'admin', 'erweitert'])) {
@@ -1422,7 +1474,7 @@ if (path === '/transactions' && method === 'GET') {
 
                 if (user) {
                     // bei pretix nur den bar kassierten Teil zurückrechnen
-                    const newBalance = user.balance + transaction.total - pretixShare;
+                    const newBalance = user.balance + transaction.total - pretixShare - cardShare;
                     await supabase
                         .from('users')
                         .update({ balance: newBalance })
@@ -1434,7 +1486,8 @@ if (path === '/transactions' && method === 'GET') {
                 message: 'Transaktion erfolgreich storniert',
                 transaction: transaction,
                 refunded: transaction.total,
-                pretixRefunded: pretixShare
+                pretixRefunded: pretixShare,
+                cardRefundNeeded: cardShare
             });
         }
         // ============ CLOTHING ORDERS ENDPUNKTE ============

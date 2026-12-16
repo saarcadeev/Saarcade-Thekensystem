@@ -105,6 +105,15 @@ Jochen ist kein Entwickler: Schritte für GitHub Desktop/Supabase konkret erklä
   `PRETIX_TOKEN` (nie ins Repo/Chat). Login liefert seitdem einen HMAC-Anmelde-Schlüssel (`token` in
   `kasseLogin`/`adminLogin`, Header `Authorization: Bearer`), Pflicht für alle pretix-Routen.
   Alte Fassung der Buchungsfunktion: `sql/create_transaction_atomic.sql`. Echten Gutschein-Code nie zum Testen nutzen.
+- **Kartenzahlung SumUp** (seit 16.12.2026, SQL `sql/kartenzahlung.sql`): Terminal ist **nicht** verbunden – Barkeeper
+  tippt den Betrag am Terminal, bestätigt in der Kasse. Zahlungsarten: `card` (ganzer Einkauf, `card_amount` = total,
+  Barkeeper-Saldo unverändert), `pretix` + Rest per Karte (`card_amount` = Kartenanteil, API `restMethod: 'card'`),
+  `card_settlement` (Mitglied gleicht Konto an der Theke aus: Buchung auf dem Mitglied, total negativ, `booked_by` =
+  Barkeeper-Konto, nur über `POST /api/card-settlement` mit Anmelde-Schlüssel). Kasse: Knöpfe im Warenkorb, in Bar-
+  und Zahlungsart-Dialog. Kassenabschluss lädt mit `include_booked=true`; Kassensoll nur bar; `system_breakdown`
+  `card_total/card_count/card_settlement_total/_count`; Beleg-Produktzeilen `card_total` (vom Bargeld je Steuersatz
+  abgezogen), Block „Unbar – nicht in der Barkasse“. Storno einer Kartenzahlung: Erstattung von Hand in der SumUp-App.
+  Kein Karte + bar gemischt (Absprache mit Jochen).
 - Produktkategorie **„sonstiges“** (seit 14.12.2026, `sql/kategorie_sonstiges.sql`) ersetzt „geschenkgutscheine“:
   Gutscheine, Tickets usw. Kasse-Knopf „📦 Sonstiges“ zeigt zusätzlich `verzehrkarten`/`restzahlungen` (nur mit
   Verzehrkarten-Freischaltung) – diese behalten ihre Kategorie, weil der Kassenabschluss daran hängt.
