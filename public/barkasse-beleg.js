@@ -237,7 +237,7 @@
             <tr><td colspan="2"><strong>Unbar – nicht in der Barkasse</strong></td></tr>
             ${n.card ? `<tr><td>Verkäufe per Karte (SumUp)</td><td class="num">${euro(n.card)}</td></tr>` : ''}
             ${n.settlement ? `<tr><td>Kontoausgleich Mitglieder per Karte</td><td class="num">${euro(n.settlement)}</td></tr>` : ''}
-            ${n.card && n.settlement ? `<tr class="sep"><td>Kartenzahlungen gesamt (= SumUp-Bericht)</td><td class="num">${euro(n.cardAll)}</td></tr>` : ''}
+            ${n.card && n.settlement ? `<tr class="sep"><td>Karte gesamt (= SumUp-Bericht)</td><td class="num">${euro(n.cardAll)}</td></tr>` : ''}
             ${n.pretix ? `<tr><td>pretix-Gutscheine eingelöst</td><td class="num">${euro(n.pretix)}</td></tr>` : ''}
         </table>`;
     }
@@ -383,11 +383,16 @@
             </table>`;
         // Abrechnungen vor dem Schichtwechsel-Umbau (ohne closing_type) behalten ihre alte Darstellung
         const legacy = !c.closing_type;
+        // Seit der Kassenübernahme mit Unterschrift (21.12.2026) wird nur noch der Gesamtbetrag bestätigt:
+        // ohne gezählte Stückelung keine leere Tabelle, sondern nur der Betrag
+        const hasChangeCounts = Object.values(c.change_counts || {}).some(n => (parseInt(n, 10) || 0) > 0);
+        // Abrechnung rückt nach oben; der Betrag steht in „abzügl. Anfangsbestand“ und bei der Unterschrift
+        const confirmedBox = `<h2>Abrechnung</h2>`;
         const rightColumn = fromShift
             ? openingBox
             : (legacy
                 ? changeTable('Wechselgeld', 'Wechselgeld gesamt')
-                : changeTable('Anfangsbestand', 'Anfangsbestand gesamt'));
+                : (hasChangeCounts ? changeTable('Anfangsbestand', 'Anfangsbestand gesamt') : confirmedBox));
 
         const revenueLabel = isShift ? 'Einnahmen dieser Schicht' : (fromShift ? 'Einnahmen letzte Schicht' : 'Tageseinnahmen');
         // Seit 29.11.2026 bleibt der Überschuss in der Kasse (Spende). Ältere Schichtwechsel haben ihn
@@ -409,7 +414,7 @@
         const sigs = opts.signatures || {};
         const sigCell = sig => {
             const img = sig && typeof sig.image === 'string' && sig.image.startsWith('data:image/png;base64,')
-                ? `<img src="${sig.image}" alt="Unterschrift" style="display: block; height: 42px; max-width: 100%;">` : '';
+                ? `<img src="${sig.image}" alt="Unterschrift" style="display: block; height: 36px; max-width: 100%;">` : '';
             return `<td>${img}<div class="line">Unterschrift${sig && sig.time ? ` · ${escapeHtml(sig.time)}` : ''}</div></td>`;
         };
         const nameCell = (sig, fallback, width) => `
@@ -458,22 +463,24 @@
     .num { text-align: right; }
     table.count tfoot td { font-weight: bold; background: #f5f5f5; }
     table.result { width: 100%; margin: 14px 0 0; border-collapse: collapse; }
+    h2 + table.result { margin-top: 0; }
+    td.num, th.num { white-space: nowrap; }
     table.result td { padding: 3px 6px; }
     table.result tr.sep td { border-top: 1px solid #000; font-weight: bold; }
     .small { font-size: 9pt; color: #444; }
     .note { margin-top: 8px; text-align: right; font-weight: bold; }
     .sign { width: 100%; margin-top: 14px; border-collapse: collapse; }
-    .sign td { padding: 22px 8px 4px 0; vertical-align: bottom; }
+    .sign td { padding: 12px 8px 4px 0; vertical-align: bottom; }
     .line { border-top: 1px solid #000; padding-top: 3px; font-size: 9pt; }
     .foot { margin-top: 12px; font-size: 8pt; color: #666; }
     /* Bereich zum Ausfüllen von Hand durch den Kassenwart */
-    .treasurer { margin-top: 16px; border: 1px solid #000; padding: 8px 12px; page-break-inside: avoid; }
+    .treasurer { margin-top: 10px; border: 1px solid #000; padding: 6px 12px; page-break-inside: avoid; }
     .treasurer table { width: 100%; border-collapse: collapse; }
-    .treasurer td { padding: 10px 6px 3px 0; vertical-align: bottom; }
+    .treasurer td { padding: 6px 6px 2px 0; vertical-align: bottom; }
     .treasurer td.field { width: 45mm; border-bottom: 1px solid #000; }
-    .treasurer tr.sep td { font-weight: bold; padding-top: 12px; }
+    .treasurer tr.sep td { font-weight: bold; padding-top: 8px; }
     .treasurer tr.sep td.field { border-bottom: 3px double #000; }
-    .treasurer-sign td { width: 50%; padding: 24px 12px 0 0; }
+    .treasurer-sign td { width: 50%; padding: 14px 12px 0 0; }
     /* Seite 2: verkaufte Produkte */
     .page2 { page-break-before: always; break-before: page; }
     table.products { font-size: 10pt; }
@@ -511,14 +518,12 @@
     <!-- Ergebnis steht rechts unter dem Anfangsbestand (10.11.2026), damit unten Platz frei wird -->
     <table class="result">
         <tr><td>Summe Kasse gesamt</td><td class="num">${euro(c.cash_total)}</td></tr>
-        <tr><td>abzügl. ${legacy ? 'Wechselgeld' : 'Anfangsbestand'}</td><td class="num">− ${euro(opening)}</td></tr>
+        <tr><td>abzügl. ${legacy ? 'Wechselgeld' : 'Anfangsbestand'}${!legacy && !fromShift && !hasChangeCounts ? ' <span class="small">(bei Übernahme bestätigt)</span>' : ''}</td><td class="num">− ${euro(opening)}</td></tr>
         <tr class="sep"><td>${revenueLabel}</td><td class="num">${euro(c.revenue_counted)}</td></tr>
         <tr><td>Einnahmen gemäß Tablet</td><td class="num">${euro(c.revenue_system)}</td></tr>
         <tr><td class="small" colspan="2">
             davon Barverkäufe ${euro(b.cash_sales_total)} (${b.cash_sales_count || 0} Buchungen)${b.voucher_sales_count ? `,
-            Verzehrkarten ${euro(b.voucher_sales_total)} (${b.voucher_sales_count})` : ''}${b.voucher_refunds_count ? `, Rückgaben −${euro(b.voucher_refunds_total)} (${b.voucher_refunds_count})` : ''}${b.pretix_count ? `;
-            außerdem mit pretix-Gutschein bezahlt ${euro(b.pretix_total)} (${b.pretix_count}, kein Bargeld)` : ''}${b.card_count ? `;
-            per Karte bezahlt ${euro(b.card_total)} (${b.card_count}, kein Bargeld)` : ''}
+            Verzehrkarten ${euro(b.voucher_sales_total)} (${b.voucher_sales_count})` : ''}${b.voucher_refunds_count ? `, Rückgaben −${euro(b.voucher_refunds_total)} (${b.voucher_refunds_count})` : ''}
         </td></tr>
         <tr class="sep"><td>Differenz (+/-)</td><td class="num">${signed(diff)}</td></tr>
         ${extraRows}
