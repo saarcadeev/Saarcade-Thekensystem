@@ -76,6 +76,9 @@ Jochen ist kein Entwickler: Schritte für GitHub Desktop/Supabase konkret erklä
   Kassenwart-Blatt (Feld ausgefüllt + Produkte, wird an den Thekenbeleg geheftet) oder `full`. Kassenwart-Feld:
   Bestand alt + Einnahmen 19 % (Konto 44000) / 7 % (43000) / 0 % (37860), nur Bargeld (ohne mit Verzehrkarte
   Bezahltes) + Spenden/Trinkgeldkasse (40500, vorbelegt mit Überschuss) − Fehlbetrag = Bestand neu.
+  **Beleg „BK-xx unbar“** (seit 24.12.2026, `unbarSheet`): eigene Seite je Tagesabschluss (alle Schichten), nur bei unbaren
+  Zahlungen; Blöcke pretix, Karte, Verzehrkarte, Kontoausgleich + Buchungsvorschlag Soll/Haben. Hängt an `full`/`treasurer`,
+  einzeln `mode: 'unbar'`. Fehlende Konten (Gutscheinkonto, Geldtransit SumUp, Mitglieder) in `UNBAR_ACCOUNTS` eintragen.
   Letzter „Bestand neu“ steht im localStorage des Admin-Browsers als Vorschlag.
 - Seit 29.11.2026 druckt die Kasse **keinen** Beleg mehr. An der Theke liegt ein Vordruck
   (`public/barkasse-vordruck.html`, 2 × A5 pro A4, Anfangsbestand 455 € vorbelegt, im Admin „📝 Vordruck für die

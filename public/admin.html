@@ -745,7 +745,7 @@ body {
     </style>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
-<script src="/barkasse-beleg.js?v=20261224a"></script>
+<script src="/barkasse-beleg.js?v=20261224b"></script>
     
 </head>
 <body>
@@ -8155,7 +8155,7 @@ async function printCashClosing(closingId) {
 }
 
 // Fenster für den Kassenwart: Barkassenbestand alt + Spenden abfragen, Variante wählen.
-// Ergebnis: { mode: 'treasurer' | 'full', treasurer: { oldBalance, donations } } oder null (abgebrochen).
+// Ergebnis: { mode: 'treasurer' | 'full' | 'unbar', treasurer: { oldBalance, donations } } oder null (abgebrochen).
 const CC_LAST_BALANCE_KEY = 'saarcadeBarkasseBestandNeu';
 
 function askTreasurerData(c, dayClosings, productSales) {
@@ -8199,6 +8199,7 @@ function askTreasurerData(c, dayClosings, productSales) {
                 <div style="display: flex; flex-wrap: wrap; gap: 8px;">
                     <button type="button" class="btn btn-primary" data-mode="full" style="flex: 1 1 100%;">🧾 Kompletter Beleg drucken</button>
                     <button type="button" class="btn btn-secondary" data-mode="treasurer" style="flex: 1;">📄 Nur Kassenwart-Blatt</button>
+                    ${hasUnbarSales(c, productSales, dayClosings) ? '<button type="button" class="btn btn-secondary" data-mode="unbar" style="flex: 1;">💳 Nur Beleg unbar</button>' : ''}
                     <button type="button" class="btn btn-secondary" data-mode="cancel" style="flex: 1;">Abbrechen</button>
                 </div>
             </div>`;
@@ -8223,6 +8224,7 @@ function askTreasurerData(c, dayClosings, productSales) {
             const mode = btn.dataset.mode;
             overlay.remove();
             if (mode === 'cancel') return resolve(null);
+            if (mode === 'unbar') return resolve({ mode }); // Barkassenbestand bleibt unberührt
             const newBalance = calcNew();
             if (newBalance !== null) {
                 // Vorschlag für den Bestand alt beim nächsten Mal

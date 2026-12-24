@@ -266,9 +266,7 @@
         const cashSum = Math.round((f.cash[19] + f.cash[7] + f.cash.tickets + f.cash[0]) * 100) / 100;
         const mismatch = filled && f.hasRows && Math.abs(cashSum - f.system) >= 0.01;
         const today = new Date().toLocaleDateString('de-DE');
-        // Umsatz ohne Bargeld je Konto (24.12.2026): gehört zu den Erlösen, aber nicht in den Barkassenbestand
-        const unbarParts = GROUPS.filter(g => f.unbar[g])
-            .map(g => `${g === 'tickets' ? 'Tickets 7' : g} % (Konto ${ACCOUNTS[g]}) ${euro(f.unbar[g])}`);
+        const hasUnbar = GROUPS.some(g => f.unbar[g]) || f.nonCash.cardAll || f.nonCash.pretix;
         return `
     <div class="treasurer">
         <h2>Eintragungen Kassenwart</h2>
@@ -283,8 +281,7 @@
             <tr class="sep"><td>= Barkassenbestand neu</td>${field(newBalance)}</tr>
         </table>
         ${mismatch ? `<p class="small">Hinweis: Einnahmen nach Steuersatz ${euro(cashSum)}, laut Tablet ${euro(f.system)} – bitte prüfen.</p>` : ''}
-        ${(f.nonCash.cardAll || f.nonCash.pretix) ? `<p class="small">Nicht in der Barkasse (nur Bareinnahmen oben):${f.nonCash.cardAll ? ` Kartenzahlungen SumUp ${euro(f.nonCash.cardAll)}${f.nonCash.settlement ? ` (davon Kontoausgleich Mitglieder ${euro(f.nonCash.settlement)})` : ''} – kommen per Auszahlung aufs Bankkonto;` : ''}${f.nonCash.pretix ? ` pretix-Gutscheine ${euro(f.nonCash.pretix)};` : ''}</p>` : ''}
-        ${unbarParts.length ? `<p class="small"><strong>Zusätzlicher Umsatz ohne Bargeld:</strong> ${unbarParts.join(' · ')}</p>` : ''}
+        ${hasUnbar ? `<p class="small" style="margin: 6px 0 0;">Oben nur Bargeld. Umsätze ohne Bargeld: siehe Beleg <strong>BK-${c.id} unbar</strong>.</p>` : ''}
         <table class="treasurer-sign">
             <tr>
                 <td>${filled ? today : ''}<div class="line">Datum</div></td>
@@ -301,6 +298,110 @@
         ${treasurerBox(c, rows, dayClosings, t)}
         <h2 style="margin-top: 14px;">Verkaufte Produkte</h2>
         ${rows ? productSalesTable(c, rows, dayClosings) : '<p>Keine Produktdaten vorhanden.</p>'}`;
+    }
+
+    // ---------------- Beleg „unbar“ (24.12.2026) ----------------
+    // Eigener Beleg je Tagesabschluss für alles, was nicht in der Barkasse liegt. Fehlende Kontonummern
+    // hier eintragen (leer = Leerfeld auf dem Beleg zum Ausfüllen von Hand).
+    const UNBAR_ACCOUNTS = {
+        pretix: '',   // Gutscheinkonto (dasselbe wie bei den in pretix ausgegebenen Gutscheinen)
+        transit: '',  // Geldtransit SumUp
+        members: ''   // Konto, auf dem die Mitglieder-Abrechnungen (SEPA) gebucht werden
+    };
+
+    // Gibt es an diesem Tag unbare Umsätze oder Kontoausgleiche? (Schichtwechsel: nein, steht im Tagesabschluss)
+    function hasUnbarSales(c, rows, dayClosings) {
+        if (c.closing_type === 'shift') return false;
+        const n = nonCashFigures(productScope(c, dayClosings));
+        return !!(n.cardAll || n.pretix || (rows || []).some(r =>
+            parseFloat(r.voucher_total) || parseFloat(r.pretix_total) || parseFloat(r.card_total)));
+    }
+
+    function unbarSheet(c, rows, dayClosings) {
+        const cents = v => Math.round(v * 100) / 100;
+        const scope = productScope(c, dayClosings);
+        const n = nonCashFigures(scope);
+        const blank = '________';
+        const taxOf = (amount, group) => {
+            const pct = group === 'tickets' ? 7 : Number(group);
+            return cents(amount - amount / (1 + pct / 100));
+        };
+        const rateLabel = g => g === 'tickets' ? '7 %' : `${g} %`;
+        const revenueName = { 19: 'Erlöse 19 %', 7: 'Erlöse 7 %', tickets: 'Tickets 7 %', 0: 'Gutscheine/Verzehrkarten 0 %' };
+        const kinds = [
+            { key: 'pretix_total', title: 'Eingelöste pretix-Gutscheine', debit: 'Gutscheinkonto', account: UNBAR_ACCOUNTS.pretix, expected: n.pretix },
+            { key: 'card_total', title: 'Verkäufe per Karte (SumUp)', debit: 'Geldtransit SumUp', account: UNBAR_ACCOUNTS.transit, expected: n.card },
+            { key: 'voucher_total', title: 'Mit Verzehrkarte bezahlt', debit: 'Verzehrkarten', account: ACCOUNTS[0], expected: null }
+        ];
+        const bookings = [];
+        const hints = [];
+        let blocks = '';
+
+        kinds.forEach(k => {
+            const list = (rows || []).filter(r => parseFloat(r[k.key]));
+            const sums = {};
+            let total = 0;
+            const body = list.map(r => {
+                const amount = parseFloat(r[k.key]);
+                const group = rowGroup(r);
+                sums[group] = cents((sums[group] || 0) + amount);
+                total = cents(total + amount);
+                return `<tr><td>${escapeHtml(r.name)}</td><td class="num">${rateLabel(group)}</td><td class="num">${ACCOUNTS[group]}</td><td class="num">${euro(amount)}</td></tr>`;
+            }).join('');
+            if (k.expected !== null && Math.abs(total - k.expected) >= 0.01) {
+                hints.push(`${k.title}: Produkte ${euro(total)}, laut Abrechnung ${euro(k.expected)}`);
+            }
+            if (!list.length) return;
+            let taxSum = 0;
+            GROUPS.filter(g => sums[g]).forEach(g => {
+                const tax = taxOf(sums[g], g);
+                taxSum = cents(taxSum + tax);
+                bookings.push({ debit: k.debit, debitNo: k.account, credit: revenueName[g], creditNo: ACCOUNTS[g], amount: sums[g], tax });
+            });
+            blocks += `
+        <h2 style="margin-top: 14px;">${k.title}</h2>
+        <table class="count">
+            <thead><tr><th>Produkt</th><th class="num">Steuersatz</th><th class="num">Konto</th><th class="num">Betrag</th></tr></thead>
+            <tbody>${body}</tbody>
+            <tfoot><tr><td colspan="3">Summe (enthaltene Umsatzsteuer ${euro(taxSum)})</td><td class="num">${euro(total)}</td></tr></tfoot>
+        </table>`;
+        });
+
+        if (n.settlement) {
+            const count = scope.reduce((s, x) => s + (parseInt((x.system_breakdown || {}).card_settlement_count, 10) || 0), 0);
+            blocks += `
+        <h2 style="margin-top: 14px;">Kontoausgleich Mitglieder per Karte (SumUp)</h2>
+        <table class="count">
+            <tfoot><tr><td>${count} ${count === 1 ? 'Zahlung' : 'Zahlungen'} – kein neuer Umsatz, bezahlt frühere Einkäufe</td><td class="num">${euro(n.settlement)}</td></tr></tfoot>
+        </table>`;
+            bookings.push({ debit: 'Geldtransit SumUp', debitNo: UNBAR_ACCOUNTS.transit, credit: 'Mitgliederkonto', creditNo: UNBAR_ACCOUNTS.members, amount: n.settlement, tax: 0 });
+        }
+
+        const bookingRows = bookings.map(b => `
+                <tr><td>${b.debit}: ${b.debitNo || blank}</td><td>${b.credit}: ${b.creditNo || blank}</td><td class="num">${euro(b.amount)}</td><td class="num">${euro(b.tax)}</td></tr>`).join('');
+        const sum = key => cents(bookings.reduce((s, b) => s + b[key], 0));
+
+        return `
+        ${sheetHead(c, 'Umsätze ohne Bargeld', `BK-${c.id} unbar`)}
+        <p class="small" style="margin: 0;">Nicht in der Barkasse enthalten${scope.length > 1 ? ` · ganzer Tag, Abrechnungen ${scope.map(x => 'BK-' + x.id).join(', ')}` : ''}</p>
+        ${rows ? '' : '<p>Keine Produktdaten vorhanden – Aufteilung nach Steuersatz nicht möglich.</p>'}
+        ${blocks}
+        ${n.cardAll ? `<p style="margin: 10px 0 0;"><strong>Karte gesamt: ${euro(n.cardAll)}</strong> <span class="small">– mit dem SumUp-Tagesbericht vergleichen</span></p>` : ''}
+        ${hints.length ? `<p class="small"><strong>Bitte prüfen:</strong> ${hints.join(' · ')}</p>` : ''}
+        <div style="page-break-inside: avoid;">
+        <h2 style="margin-top: 16px;">Buchungsvorschlag</h2>
+        <table class="count">
+            <thead><tr><th>Soll</th><th>Haben</th><th class="num">Betrag</th><th class="num">darin USt</th></tr></thead>
+            <tbody>${bookingRows}</tbody>
+            <tfoot><tr><td colspan="2">Gesamt</td><td class="num">${euro(sum('amount'))}</td><td class="num">${euro(sum('tax'))}</td></tr></tfoot>
+        </table>
+        <table class="sign">
+            <tr>
+                <td style="width: 50%; padding-top: 28px;"><div class="line">Datum</div></td>
+                <td style="padding-top: 28px;"><div class="line">Unterschrift Kassenwart</div></td>
+            </tr>
+        </table>
+        </div>`;
     }
 
     // Produkttabelle mit Spalten je Steuersatz
@@ -375,11 +476,15 @@
     // options.mode: 'theke' (Standard, Kasse) = nur Seite 1 ohne Kassenwart-Feld,
     //               'full' (Admin) = Seite 1 mit Kassenwart-Feld + Seite 2 Produkte,
     //               'treasurer' (Admin) = nur Kassenwart-Blatt (Feld + Produkte) zum Anheften an den Thekenbeleg.
+    //               'unbar' (Admin) = nur der Beleg über Umsätze ohne Bargeld. Bei 'full' und 'treasurer' hängt er
+    //               beim Tagesabschluss automatisch als eigene Seite an, wenn es unbare Zahlungen gab.
     // options.treasurer: { oldBalance, donations } zum Ausfüllen des Kassenwart-Felds.
     function buildCashClosingReceipt(c, dayClosings, productSales, options) {
         const opts = options || {};
         const mode = opts.mode || 'theke';
         const rows = productSales || storedProductSales(c, dayClosings);
+        const unbarPage = (mode === 'full' || mode === 'treasurer') && hasUnbarSales(c, rows, dayClosings)
+            ? `<div class="page2">${unbarSheet(c, rows, dayClosings)}</div>` : '';
         const b = c.system_breakdown || {};
         const diff = parseFloat(c.difference) || 0;
         let diffNote = 'Kasse stimmt.';
@@ -514,7 +619,7 @@
 </style>
 </head>
 <body>
-    ${mode === 'treasurer' ? treasurerSheet(c, rows, dayClosings, opts.treasurer) : `
+    ${mode === 'unbar' ? unbarSheet(c, rows, dayClosings) : mode === 'treasurer' ? treasurerSheet(c, rows, dayClosings, opts.treasurer) : `
     <div class="head">
         <h1>${title}</h1>
         <img src="${location.origin}/Saarcade-Logo.png" alt="Saarcade e.V." onerror="this.style.display='none'">
@@ -571,6 +676,7 @@
 
     ${mode === 'full' ? productSalesPage(c, rows, dayClosings) : ''}
     `}
+    ${unbarPage}
 
     <script>window.onload = () => window.print();<\/script>
 </body>
@@ -600,6 +706,7 @@
     window.treasurerFigures = treasurerFigures;
     window.storedProductSales = storedProductSales;
     window.productScope = productScope;
+    window.hasUnbarSales = hasUnbarSales;
     window.buildCashClosingReceipt = buildCashClosingReceipt;
     window.writeCashClosingReceipt = writeCashClosingReceipt;
     window.printCashClosingReceipt = printCashClosingReceipt;
