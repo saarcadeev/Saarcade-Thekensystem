@@ -1551,7 +1551,7 @@ let billGroups = [];      // aktuell angezeigte Zeilen (Mitglied + Zahlungsart)
 async function loadBilling() {
     document.getElementById('billContent').innerHTML = '<div class="loading">⏳ Lade Daten…</div>';
     try {
-        const [positions, users] = await Promise.all([apiCall('/clothing-positions'), apiCall('/users')]);
+        const [positions, users] = await Promise.all([apiCall('/clothing-positions'), apiCall('/users?include_archived=1')]);
         billPositions = positions;
         billUsers = users;
         billLoaded = true;

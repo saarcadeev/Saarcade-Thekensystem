@@ -569,7 +569,7 @@ module.exports = async (req, res) => {
         // ============ DASHBOARD ============
 if (path === '/dashboard' && method === 'GET') {
             try {
-                const { data: users } = await supabase.from('users').select('role').eq('role', 'member');
+                const { data: users } = await supabase.from('users').select('*').eq('role', 'member');
                 const { data: allUsers } = await supabase.from('users').select('balance, role').eq('role', 'member');
                 const { data: products } = await supabase.from('products').select('stock, available').eq('available', true);
                 const { data: allProducts } = await supabase.from('products').select('stock, min_stock');
@@ -586,7 +586,7 @@ const { data: unbilledTransactions } = await supabase
                 const membersWithDebt = allUsers ? allUsers.filter(u => u.balance < 0).length : 0;
                 
                 const stats = {
-                    member_count: users ? users.length : 0,
+                    member_count: users ? users.filter(u => !u.archived_at).length : 0, // ohne Archiv
                     available_products: products ? products.length : 0,
                     total_stock: allProducts ? allProducts.reduce((sum, p) => sum + (p.stock || 0), 0) : 0,
                     low_stock_count: allProducts ? allProducts.filter(p => (p.stock || 0) <= (p.min_stock || 0)).length : 0,
@@ -602,15 +602,21 @@ const { data: unbilledTransactions } = await supabase
 
         // ============ USERS ENDPUNKTE ============
         
-        // GET /users - Alle Benutzer
+        // GET /users - Alle aktiven Benutzer (Archivierte nur mit ?include_archived=1, 24.12.2026)
         if (path === '/users' && method === 'GET') {
-            const { data, error } = await supabase
+            const fields = 'id, first_name, last_name, email, role, balance, sepa_active, iban, barcodes, user_pin, pin_require_for_name_search, pin_require_for_barcode, voucher_access';
+            const includeArchived = new URLSearchParams(String(req.url).split('?')[1] || '').get('include_archived') === '1';
+            let { data, error } = await supabase
                 .from('users')
-                .select('id, first_name, last_name, email, role, balance, sepa_active, iban, barcodes, user_pin, pin_require_for_name_search, pin_require_for_barcode, voucher_access')
+                .select(fields + ', archived_at')
                 .order('first_name');
+            if (error && error.code === '42703') {
+                // Spalte fehlt noch (sql/mitglieder_archiv.sql nicht ausgeführt): Kasse muss trotzdem laufen
+                ({ data, error } = await supabase.from('users').select(fields).order('first_name'));
+            }
             
             if (error) throw error;
-            return res.status(200).json(data || []);
+            return res.status(200).json((data || []).filter(u => includeArchived || !u.archived_at));
         }// GET /users/id/{id} - Benutzer per ID
 if (pathParts[0] === 'users' && pathParts[1] === 'id' && pathParts[2] && method === 'GET') {
     const userId = parseInt(pathParts[2]);
@@ -652,6 +658,11 @@ if (pathParts[0] === 'users' && pathParts[1] && method === 'GET') {
         throw error;
     }
     
+    // Archivierte Mitglieder können an der Kasse nicht mehr angemeldet werden
+    if (data.archived_at) {
+        return res.status(404).json({ error: 'Mitglied ist archiviert' });
+    }
+    
     return res.status(200).json(data);
 }
 
@@ -673,6 +684,22 @@ if (pathParts[0] === 'users' && pathParts[1] && method === 'GET') {
             
             if (error) throw error;
             return res.status(201).json(data);
+        }
+
+        // PUT /voucher-sales/{id} { ticket_shop_completed } - Gutschein im Ticket-Shop eingepflegt (24.12.2026)
+        if (pathParts[0] === 'voucher-sales' && /^\d+$/.test(pathParts[1] || '') && method === 'PUT') {
+            if (!await requireAccount(req, ['admin', 'erweitert'])) {
+                return res.status(403).json({ error: 'Keine Berechtigung – bitte abmelden und neu anmelden' });
+            }
+            const completed = (req.body || {}).ticket_shop_completed === true;
+            const { data, error } = await supabase
+                .from('voucher_sales')
+                .update({ ticket_shop_completed: completed, ticket_shop_completed_at: completed ? new Date().toISOString() : null })
+                .eq('id', parseInt(pathParts[1], 10))
+                .select();
+            if (error) return res.status(500).json({ error: dbErrorMessage(error) });
+            if (!data || !data.length) return res.status(404).json({ error: 'Gutschein nicht gefunden oder Änderung nicht erlaubt' });
+            return res.status(200).json(data[0]);
         }
 
         // GET /voucher-sales - Alle Gutscheinverkäufe
@@ -768,7 +795,10 @@ if (pathParts[0] === 'users' && pathParts[1] && method === 'PUT') {
             user_pin: userData.user_pin,
             pin_require_for_name_search: userData.pin_require_for_name_search,
             pin_require_for_barcode: userData.pin_require_for_barcode,
-            voucher_access: userData.voucher_access
+            voucher_access: userData.voucher_access,
+            // Nur wenn ausdrücklich archiviert/zurückgeholt wird; sonst bleibt der Wert unverändert
+            ...(typeof userData.archived === 'boolean'
+                ? { archived_at: userData.archived ? new Date().toISOString() : null } : {})
         })
         .eq('id', userId)
         .select()

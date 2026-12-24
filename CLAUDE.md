@@ -120,6 +120,12 @@ Jochen ist kein Entwickler: Schritte für GitHub Desktop/Supabase konkret erklä
   Gutscheine, Tickets usw. Kasse-Knopf „📦 Sonstiges“ zeigt zusätzlich `verzehrkarten`/`restzahlungen` (nur mit
   Verzehrkarten-Freischaltung) – diese behalten ihre Kategorie, weil der Kassenabschluss daran hängt.
   Seriennummer/Hologramm (`voucher_sales`, Admin „Verkaufte Gutscheine“) nur bei Produkten mit „Gutschein“ im Namen.
+  Haken „Ticket-Shop“ (seit 24.12.2026, `sql/gutscheine_ticketshop.sql`, `PUT /api/voucher-sales/{id}`, admin/erweitert):
+  `ticket_shop_completed`; Standardansicht = noch einzupflegende Gutscheine, Knopf „Alle“, Hinweiskasten im Dashboard.
   Kategorie **„tickets“** (7 %, eigenes Erlöskonto): Beleg führt Tickets als eigene Spalte/Kontozeile (Produktzeilen
   mit `group: 'tickets'`, `rowGroup()` in `barkasse-beleg.js`, Konto in `ACCOUNTS.tickets`).
+- **Mitglieder-Archiv** (seit 24.12.2026, `sql/mitglieder_archiv.sql`): `users.archived_at`, gesetzt über `archived: true/false`
+  in `PUT /api/users/{id}` (Haken im Mitglieder-Modal, Warnung bei Saldo/offener Kleidung). `GET /api/users` liefert nur
+  Aktive (Kasse, Kleidungsbestellung); Admin und Kleidungs-Abrechnung nutzen `?include_archived=1`, damit Außenstände
+  und IBANs Archivierter nicht verschwinden. Barcode-Suche an der Kasse: archiviert = nicht gefunden.
 - In `kasse.html` steht am Ende des ersten `<style>` ein verirrtes `` `; `` – neue CSS-Regeln **davor** einfügen.

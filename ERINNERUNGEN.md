@@ -13,7 +13,6 @@ Header `Authorization: Bearer`) – bisher nur Pflicht für die pretix-Routen.
 
 Bestandsaufnahme (13.12.2026), 78 Routen:
 - `kasse.html` (Rolle bartender) und `admin.html` (admin) schicken den Schlüssel schon mit (`kasseAuthHeader`, admin `apiCall`).
-  Admin: `loadVouchers` nutzt noch `fetch` direkt (ohne Schlüssel).
 - `admin-kleidung.html` (Rollen kleidung/admin) meldet sich über `/api/login` an, schickt den Schlüssel aber noch nicht mit;
   Bild-Upload per `fetch` direkt.
 - `kleidung.html` (Mitglieder, private Geräte) nur mit gemeinsamem Kleidungs-Passwort (`/check-clothing-password`,

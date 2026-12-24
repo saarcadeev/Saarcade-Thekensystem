@@ -935,6 +935,12 @@ body {
     </div>
 </div>
             
+            <!-- Gutscheine, die noch in den Ticket-Shop müssen (24.12.2026) -->
+            <div class="card" id="openVouchersCard" onclick="setVoucherView('open'); showTab('vouchers')" style="display: none; cursor: pointer; border-left: 5px solid #f39c12;">
+                <div class="card-header" id="openVouchersTitle"></div>
+                <div id="openVouchersList" style="padding: 10px;"></div>
+            </div>
+
             <!-- Artikelbestände Übersicht -->
             <div class="card">
 <div class="card-header">📦 Artikelbestände und Warnungen</div>
@@ -1050,6 +1056,8 @@ body {
                     <button class="btn btn-secondary" onclick="loadUsers()" id="loadUsersBtn">
                         🔄 Neu laden
                     </button>
+                    <button class="btn btn-primary" id="userViewActive" onclick="setUserView('active')">👥 Aktive</button>
+                    <button class="btn btn-secondary" id="userViewArchive" onclick="setUserView('archive')">🗄️ Archiv</button>
                     <div class="selection-info" id="userSelectionInfo">0 ausgewählt</div>
                 </div>
                 
@@ -1067,11 +1075,12 @@ body {
             <th>SEPA</th>
             <th>IBAN</th>
             <th>E-Mail</th>
+            <th id="userArchivedHead" style="display: none;">Archiviert am</th>
         </tr>
     </thead>
     <tbody>
                             <tr>
-                                <td colspan="7" style="text-align: center; padding: 30px; color: #666;">
+                                <td colspan="8" style="text-align: center; padding: 30px; color: #666;">
                                     Lade Mitgliederdaten...
                                 </td>
                             </tr>
@@ -1386,7 +1395,9 @@ body {
             <button class="btn btn-secondary" onclick="loadVouchers()" id="loadVouchersBtn">
                 🔄 Neu laden
             </button>
-            <div style="margin-left: auto; display: flex; gap: 10px; align-items: center;">
+            <button class="btn btn-primary" id="voucherViewOpen" onclick="setVoucherView('open')">📝 Noch einzupflegen</button>
+            <button class="btn btn-secondary" id="voucherViewAll" onclick="setVoucherView('all')">📋 Alle</button>
+            <div id="voucherCategoryBox" style="margin-left: auto; display: none; gap: 10px; align-items: center;">
                 <label style="margin: 0;">Filter:</label>
                 <select id="voucherCategoryFilter" onchange="filterVouchers()" style="padding: 8px; border-radius: 6px; border: 1px solid #ddd;">
                     <option value="all">Alle</option>
@@ -1413,7 +1424,7 @@ body {
                 </thead>
                 <tbody>
                     <tr>
-                        <td colspan="7" style="text-align: center; padding: 30px; color: #666;">
+                        <td colspan="8" style="text-align: center; padding: 30px; color: #666;">
                             Klicke "Neu laden" um Gutscheine zu laden
                         </td>
                     </tr>
@@ -2146,6 +2157,14 @@ body {
                                 Setzt die PIN auf null. Der Benutzer kann danach eine neue PIN vergeben.
                             </small>
                         </div>
+                    </div>
+
+                    <div class="form-group" id="userArchiveGroup" style="display: none; background: #f7fafc; padding: 15px; border-radius: 8px; border-left: 4px solid #718096;">
+                        <label style="cursor: pointer;">
+                            <input type="checkbox" id="userArchived" style="width: auto; margin-right: 6px;">
+                            🗄️ Mitglied archivieren
+                        </label>
+                        <small id="userArchivedInfo" style="display: block; margin-top: 6px; color: #666;"></small>
                     </div>
 
                     <div style="text-align: right; margin-top: 20px;">
@@ -2929,6 +2948,9 @@ async function loadDashboard() {
         document.getElementById('transactionCount').textContent = data.members_with_debt || 0;
         document.getElementById('todayRevenue').textContent = `${(data.unbilled_revenue || 0).toFixed(2)}`;
         
+        // Offene Gutscheine für den Ticket-Shop (Fehler stört das übrige Dashboard nicht)
+        if (roleAllowsTab('vouchers')) fetchVouchers().catch(e => console.warn('Gutscheine nicht geladen:', e));
+
         // Bestandsanalyse durchführen
         await updateStockOverview();
         
@@ -2953,10 +2975,15 @@ async function loadDashboard() {
             
             form.reset();
             document.getElementById('userId').value = '';
+            document.getElementById('userArchiveGroup').style.display = userId ? 'block' : 'none';
             
             if (userId) {
                 const user = users.find(u => u.id === userId);
                 if (user) {
+                    document.getElementById('userArchived').checked = !!user.archived_at;
+                    document.getElementById('userArchivedInfo').textContent = user.archived_at
+                        ? `Archiviert am ${formatArchivedAt(user.archived_at)}. Haken entfernen und speichern = wieder aktiv.`
+                        : 'Erscheint dann nicht mehr an der Kasse und in der normalen Liste. Buchungen und Abrechnungen bleiben erhalten.';
                     title.textContent = 'Mitglied bearbeiten';
                     
                     document.getElementById('userId').value = user.id;
@@ -3020,6 +3047,7 @@ async function saveUser() {
     const sepaActive = document.getElementById('userSepaActive').checked;
     const ibanValue = document.getElementById('userIban').value.trim();
     
+    // Saldo bewusst nicht mitschicken: er ändert sich nur durch Buchungen (24.12.2026)
     const userData = {
         first_name: document.getElementById('userFirstName').value.trim(),
         last_name: document.getElementById('userLastName').value.trim(),
@@ -3027,7 +3055,6 @@ async function saveUser() {
         role: document.getElementById('userRole').value,
         voucher_access: document.getElementById('userRole').value === 'bartender'
             && document.getElementById('userVoucherAccess').checked,
-        balance: parseFloat(document.getElementById('userBalance').value) || 0,
         email: document.getElementById('userEmail').value.trim() || null,
         sepa_active: sepaActive,
         iban: ibanValue || null
@@ -3059,16 +3086,34 @@ async function saveUser() {
         userData.iban = ibanValue.replace(/\s/g, '').toUpperCase();
     }
     
+    // Karte gehört noch einem archivierten Mitglied? (die Schnittstelle lehnt doppelte Barcodes ab)
+    const barcodeOwner = users.find(u => u.archived_at && u.id !== parseInt(userId, 10)
+        && (u.barcodes || []).some(b => barcodes.includes(String(b).toUpperCase())));
+    if (barcodeOwner) {
+        showAlert(`Dieser Barcode gehört noch dem archivierten Mitglied ${barcodeOwner.first_name} ${barcodeOwner.last_name}. Bitte dort im Archiv zuerst ändern.`, 'error');
+        return;
+    }
+    
     try {
         saveBtn.disabled = true;
         saveBtn.textContent = '⏳ Speichere...';
+        
+        const existing = userId ? users.find(u => u.id === parseInt(userId, 10)) : null;
+        const archived = document.getElementById('userArchived').checked;
+        if (existing && archived !== !!existing.archived_at) {
+            if (archived) {
+                if (!await confirmArchiveUser(existing)) return;
+            }
+            userData.archived = archived;
+        }
         
         if (userId) {
             await apiCall(`/api/users/${userId}`, {
                 method: 'PUT',
                 body: JSON.stringify(userData)
             });
-            showAlert('Mitglied erfolgreich aktualisiert', 'success');
+            showAlert(userData.archived === true ? 'Mitglied archiviert – zu finden unter „🗄️ Archiv“'
+                : userData.archived === false ? 'Mitglied ist wieder aktiv' : 'Mitglied erfolgreich aktualisiert', 'success');
         } else {
             await apiCall('/api/users', {
                 method: 'POST',
@@ -3089,6 +3134,44 @@ async function saveUser() {
         saveBtn.textContent = '💾 Speichern';
         document.getElementById('userIban').style.borderColor = '';
     }
+}
+
+// ============ MITGLIEDER-ARCHIV (24.12.2026) ============
+
+function formatArchivedAt(value) {
+    return new Date(value).toLocaleString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+}
+
+// Vor dem Archivieren Außenstände frisch prüfen; liefert true (archivieren) oder false (abgebrochen)
+async function confirmArchiveUser(user) {
+    const fresh = await apiCall(`/api/users/id/${user.id}`);
+    const euro = v => v.toFixed(2).replace('.', ',') + ' €';
+    const warnings = [];
+    const balance = parseFloat(fresh.balance) || 0;
+    if (balance <= -0.005) warnings.push(`• Offener Betrag an der Theke: ${euro(-balance)}`);
+    if (balance >= 0.005) warnings.push(`• Noch Guthaben auf dem Konto: ${euro(balance)}`);
+    try {
+        const positions = await apiCall(`/api/clothing-positions?unbilled=1&member_id=${user.id}`);
+        if (positions.length) {
+            const sum = positions.reduce((s, p) => s + (parseFloat(p.price) || 0), 0);
+            warnings.push(`• Kleidung noch nicht abgerechnet: ${positions.length} Stück, ${euro(sum)}`);
+        }
+    } catch (e) {
+        warnings.push('• Offene Kleidung konnte nicht geprüft werden');
+    }
+    const name = `${user.first_name} ${user.last_name}`;
+    const ok = confirm(warnings.length
+        ? `⚠️ ACHTUNG: Bei ${name} ist noch etwas offen:\n\n${warnings.join('\n')}\n\nTrotzdem archivieren?`
+        : `${name} archivieren?\n\nEs ist nichts mehr offen. Buchungen und Abrechnungen bleiben erhalten.`);
+    return ok;
+}
+
+// Ansicht der Mitgliederliste: 'active' (Standard) oder 'archive'
+let userView = 'active';
+
+function setUserView(view) {
+    userView = view;
+    renderUsers();
 }
 
 // ============ MANUELLE BUCHUNG ============
@@ -3211,7 +3294,7 @@ async function saveManualBooking() {
                 return user ? `${user.first_name} ${user.last_name}` : 'Unbekannt';
             }).join(', ');
             
-            if (confirm(`Möchten Sie diese ${selectedUsers.length} Mitglieder wirklich löschen?\n\n${userNames}\n\nDiese Aktion kann nicht rückgängig gemacht werden.`)) {
+            if (confirm(`Möchten Sie diese ${selectedUsers.length} Mitglieder wirklich löschen?\n\n${userNames}\n\nDiese Aktion kann nicht rückgängig gemacht werden.\n\nTipp: Gibt es schon Buchungen oder Abrechnungen, besser archivieren (Bearbeiten → „Mitglied archivieren“).`)) {
                 try {
                     for (const userId of selectedUsers) {
                         await apiCall(`/api/users/${userId}`, { method: 'DELETE' });
@@ -3242,9 +3325,9 @@ async function saveManualBooking() {
                 loadBtn.disabled = true;
                 loadBtn.textContent = '⏳ Lade...';
                 
-                users = await apiCall('/api/users');
+                users = await apiCall('/api/users?include_archived=1');
                 renderUsers();
-                showAlert(`${users.length} Mitglieder erfolgreich geladen`, 'success');
+                showAlert(`${users.filter(u => !u.archived_at).length} Mitglieder erfolgreich geladen`, 'success');
                 
             } catch (error) {
                 console.error('Fehler beim Laden der Benutzer:', error);
@@ -3260,13 +3343,26 @@ function renderUsers() {
     const tbody = document.querySelector('#userTable tbody');
     selectedUsers = [];
     updateSelectionInfo('users');
+    document.getElementById('selectAllUsers').checked = false;
     
-    if (users.length === 0) {
-        tbody.innerHTML = '<tr><td colspan="8" style="text-align: center; padding: 30px; color: #666;">Keine Mitgliederdaten verfügbar</td></tr>';
+    const isArchive = userView === 'archive';
+    const archivedUsers = users.filter(u => u.archived_at)
+        .sort((a, b) => new Date(b.archived_at) - new Date(a.archived_at)); // zuletzt archivierte zuerst
+    const visibleUsers = isArchive ? archivedUsers : users.filter(u => !u.archived_at);
+    const activeBtn = document.getElementById('userViewActive');
+    const archiveBtn = document.getElementById('userViewArchive');
+    activeBtn.textContent = `👥 Aktive (${users.length - archivedUsers.length})`;
+    archiveBtn.textContent = `🗄️ Archiv (${archivedUsers.length})`;
+    activeBtn.className = 'btn ' + (isArchive ? 'btn-secondary' : 'btn-primary');
+    archiveBtn.className = 'btn ' + (isArchive ? 'btn-primary' : 'btn-secondary');
+    document.getElementById('userArchivedHead').style.display = isArchive ? '' : 'none';
+    
+    if (visibleUsers.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="9" style="text-align: center; padding: 30px; color: #666;">${isArchive ? 'Noch keine archivierten Mitglieder' : 'Keine Mitgliederdaten verfügbar'}</td></tr>`;
         return;
     }
     
-    tbody.innerHTML = users.map(user => {
+    tbody.innerHTML = visibleUsers.map(user => {
         const balanceColor = user.balance >= 0 ? '#38a169' : '#e53e3e';
         const roleIcon = getRoleIcon(user.role);
         const sepaStatus = user.sepa_active ? '✅' : '❌';
@@ -3288,6 +3384,7 @@ function renderUsers() {
                 <td>${sepaStatus}</td>
                 <td>${ibanDisplay}</td>
                 <td style="font-size: 0.8em;">${user.email || '-'}</td>
+                ${isArchive ? `<td>${formatArchivedAt(user.archived_at)}</td>` : ''}
             </tr>
         `;
     }).join('');
@@ -4772,7 +4869,7 @@ async function loadAllSettings() {
 
         async function loadOpenBalances() {
             try {
-                const allUsers = await apiCall('/api/users');
+                const allUsers = await apiCall('/api/users?include_archived=1');
                 usersWithDebt = allUsers.filter(u => u.balance < 0);
                 selectedBillingUsers = [];
                 
@@ -4798,7 +4895,7 @@ async function loadAllSettings() {
                         <td class="checkbox-cell">
                             <input type="checkbox" value="${user.id}" onchange="toggleBillingUser(this)">
                         </td>
-                        <td>${user.first_name} ${user.last_name}</td>
+                        <td>${user.first_name} ${user.last_name}${user.archived_at ? ' <small style="color: #666;">🗄️ archiviert</small>' : ''}</td>
                         <td style="color: #e53e3e; font-weight: bold;">${Math.abs(user.balance).toFixed(2)}€</td>
                         <td>${user.sepa_active && user.iban ? '✅ SEPA' : '❌ Manuell'}</td>
                         <td style="font-size: 0.85em;">${user.email || '-'}</td>
@@ -4858,18 +4955,51 @@ async function loadAllSettings() {
             createBtn.disabled = selectedUsers.length === 0;
         }
         
+        // Aktuelle Salden der ausgewählten Mitglieder holen und mit dem bisherigen Stand vergleichen (24.12.2026)
+        // Sonst würden Käufe seit dem Laden als abgerechnet markiert, aber nicht eingezogen.
+        async function refreshBillingUsers(previous) {
+            const all = await apiCall('/api/users?include_archived=1');
+            const changes = [];
+            const current = [];
+            previous.forEach(old => {
+                const now = all.find(u => u.id === old.id);
+                const name = `${old.first_name} ${old.last_name}`;
+                if (!now) { changes.push(`${name}: nicht mehr vorhanden`); return; }
+                if (Math.abs(now.balance - old.balance) >= 0.005) {
+                    changes.push(`${name}: ${ccEuro(-old.balance)} → ${ccEuro(-now.balance)}`
+                        + (now.balance < 0 ? '' : ' (nichts mehr offen, wird ausgelassen)'));
+                }
+                if (now.balance < 0) current.push(now);
+            });
+            return { current, changes };
+        }
+
         async function createBillingFromSelection() {
             if (selectedBillingUsers.length === 0) {
                 showAlert('Bitte wähle mindestens ein Mitglied aus', 'error');
                 return;
             }
 
-            const selectedUsers = usersWithDebt.filter(u => selectedBillingUsers.includes(u.id));
+            let fresh;
+            try {
+                fresh = await refreshBillingUsers(usersWithDebt.filter(u => selectedBillingUsers.includes(u.id)));
+            } catch (error) {
+                showAlert('Aktuelle Salden konnten nicht geladen werden – es wurde nichts abgerechnet.', 'error');
+                return;
+            }
+            const selectedUsers = fresh.current;
+            if (selectedUsers.length === 0) {
+                showAlert('Bei den ausgewählten Mitgliedern ist nichts mehr offen – es wurde nichts abgerechnet.', 'error');
+                loadOpenBalances();
+                return;
+            }
+            const changeNote = fresh.changes.length
+                ? `⚠️ Seit dem Laden der Seite geändert:\n${fresh.changes.join('\n')}\n\n` : '';
             const totalAmount = selectedUsers.reduce((sum, u) => sum + Math.abs(u.balance), 0);
             const sepaCount = selectedUsers.filter(u => u.sepa_active && u.iban).length;
             const nonSepaCount = selectedUsers.length - sepaCount;
 
-            const confirmMessage = `Möchtest du wirklich ${selectedUsers.length} Mitglieder abrechnen?
+            const confirmMessage = `${changeNote}Möchtest du wirklich ${selectedUsers.length} Mitglieder abrechnen?
 
 Gesamtbetrag: ${totalAmount.toFixed(2)}€
 - SEPA-Lastschrift: ${sepaCount} Mitglieder
@@ -4878,10 +5008,18 @@ Gesamtbetrag: ${totalAmount.toFixed(2)}€
 Nach der Abrechnung werden die Salden auf 0€ gesetzt.`;
 
             if (!confirm(confirmMessage)) {
+                if (fresh.changes.length) loadOpenBalances();
                 return;
             }
 
             try {
+                // Während die Rückfrage offen war, kann an der Kasse gebucht worden sein
+                const recheck = await refreshBillingUsers(selectedUsers);
+                if (recheck.changes.length) {
+                    alert(`Es wurde NICHTS abgerechnet, weil sich gerade Salden geändert haben:\n\n${recheck.changes.join('\n')}\n\nBitte neu auswählen und noch einmal abrechnen.`);
+                    loadOpenBalances();
+                    return;
+                }
                 showLoading(true);
                 
                 const sepaUsers = selectedUsers.filter(u => u.sepa_active && u.iban);
@@ -4908,23 +5046,18 @@ Nach der Abrechnung werden die Salden auf 0€ gesetzt.`;
                     body: JSON.stringify(billingData)
                 });
                 
-                if (selectedBillingUsers.length > 0) {
-                    await apiCall('/api/transactions/mark-billed', {
-                        method: 'POST',
-                        body: JSON.stringify({
-                            billing_id: billing.id,
-                            user_ids: selectedBillingUsers
-                        })
-                    });
-                }
+                await apiCall('/api/transactions/mark-billed', {
+                    method: 'POST',
+                    body: JSON.stringify({
+                        billing_id: billing.id,
+                        user_ids: selectedUsers.map(u => u.id)
+                    })
+                });
                 
                 for (const user of selectedUsers) {
                     await apiCall(`/api/users/${user.id}`, {
                         method: 'PUT',
-                        body: JSON.stringify({
-                            ...user,
-                            balance: 0
-                        })
+                        body: JSON.stringify({ balance: 0 }) // alles andere bleibt unverändert
                     });
                 }
                 
@@ -5592,7 +5725,7 @@ function renderClothingBillingOrders() {
 
 async function loadIBANsForOrders() {
     try {
-        const allUsers = await apiCall('/api/users');
+        const allUsers = await apiCall('/api/users?include_archived=1');
         
         clothingBillingOrders.forEach(order => {
             const user = allUsers.find(u => u.id === order.member_id);
@@ -5652,7 +5785,7 @@ async function createClothingSepaFile() {
         btn.textContent = '⏳ Erstelle SEPA-Datei...';
 
         // Hole User-Daten
-        const allUsers = await apiCall('/api/users');
+        const allUsers = await apiCall('/api/users?include_archived=1');
         
         // Sammle Bestellungen und validiere IBANs
         const ordersToProcess = [];
@@ -6454,7 +6587,7 @@ async function exportMonthlyXlsx() {
         const allTx = txResponse.transactions || txResponse;
 
         // Alle Nutzer holen (für Rollen-Filter)
-        const allUsers = await apiCall('/api/users');
+        const allUsers = await apiCall('/api/users?include_archived=1');
         const memberIds = new Set(
             allUsers.filter(u => u.role === 'member').map(u => u.id)
         );
@@ -6881,10 +7014,10 @@ async function loadTopProducts() {
 async function loadSepaStatus() {
     try {
         if (!users || users.length === 0) {
-            users = await apiCall('/api/users');
+            users = await apiCall('/api/users?include_archived=1');
         }
         
-        const members = users.filter(u => u.role === 'member');
+        const members = users.filter(u => u.role === 'member' && !u.archived_at);
         const sepaActive = members.filter(u => u.sepa_active && u.iban);
         const sepaInactive = members.filter(u => !u.sepa_active || !u.iban);
         
@@ -6960,7 +7093,7 @@ return `
 }async function loadTopDebtors() {
     try {
         if (!users || users.length === 0) {
-            users = await apiCall('/api/users');
+            users = await apiCall('/api/users?include_archived=1');
         }
         
         const debtors = users
@@ -7700,8 +7833,7 @@ async function resetUserPin() {
         await apiCall(`/api/users/${userId}`, {
             method: 'PUT',
             body: JSON.stringify({
-                ...user,
-                user_pin: null,
+                user_pin: null, // nur die PIN-Felder senden, alles andere bleibt unverändert
                 pin_require_for_name_search: false,
                 pin_require_for_barcode: false
             })
@@ -7736,117 +7868,156 @@ async function resetUserPin() {
 
 let allVouchers = [];
 
+// Gutscheine: alte Kategorie „geschenkgutscheine“ und seit 14.12.2026 „sonstiges“
+function isGiftVoucher(v) {
+    return v.category === 'sonstiges' || v.category === 'geschenkgutscheine';
+}
+
+// Noch im Ticket-Shop einzupflegen? (Verzehrkarten/Restzahlungen gehören nicht in den Shop)
+function isVoucherOpen(v) {
+    return isGiftVoucher(v) && !v.ticket_shop_completed;
+}
+
+async function fetchVouchers() {
+    const data = await accountsApi('/api/voucher-sales');
+    allVouchers = (data || []).map(voucher => ({
+        id: voucher.id,
+        date: voucher.created_at,
+        member_id: voucher.member_id,
+        member_name: voucher.member_name,
+        product_name: voucher.product_name,
+        category: voucher.category,
+        voucher_serial: voucher.voucher_serial_number,
+        voucher_hologram: voucher.voucher_hologram_number,
+        amount: parseFloat(voucher.price) || 0,
+        transaction_id: voucher.transaction_id,
+        ticket_shop_completed: voucher.ticket_shop_completed === true
+    })).sort((a, b) => new Date(b.date) - new Date(a.date));
+    renderVouchers();
+    renderOpenVouchersCard();
+}
+
 async function loadVouchers() {
+    const btn = document.getElementById('loadVouchersBtn');
+    btn.disabled = true;
+    btn.textContent = '⏳ Lade...';
     try {
-        const btn = document.getElementById('loadVouchersBtn');
-        btn.disabled = true;
-        btn.textContent = '⏳ Lade...';
-        
-        // Lade alle Gutscheinverkäufe aus der neuen Tabelle
-        const response = await fetch('/api/voucher-sales');
-        const data = await response.json();
-        
-        console.log('Geladene Gutscheine:', data.length);
-        
-        allVouchers = data.map(voucher => ({
-            date: voucher.created_at,
-            member_id: voucher.member_id,
-            member_name: voucher.member_name,
-            product_name: voucher.product_name,
-            category: voucher.category,
-            voucher_serial: voucher.voucher_serial_number,
-            voucher_hologram: voucher.voucher_hologram_number,
-            amount: parseFloat(voucher.price),
-            transaction_id: voucher.transaction_id
-        }));
-        
-        renderVouchers();
-        
-        btn.disabled = false;
-        btn.textContent = '🔄 Neu laden';
-        
+        await fetchVouchers();
     } catch (error) {
         console.error('Fehler beim Laden der Gutscheine:', error);
         showAlert('Fehler beim Laden der Gutscheine: ' + error.message, 'error');
-        
-        const btn = document.getElementById('loadVouchersBtn');
+    } finally {
         btn.disabled = false;
         btn.textContent = '🔄 Neu laden';
     }
-}    
-    function filterVouchers() {
+}
+
+function filterVouchers() {
+    renderVouchers();
+}
+
+// Ansicht: 'open' = nur noch einzupflegende (Standard), 'all' = alle verkauften
+let voucherView = 'open';
+
+function setVoucherView(view) {
+    voucherView = view;
     renderVouchers();
 }
 
 function renderVouchers() {
-    const filter = document.getElementById('voucherCategoryFilter').value;
     const tbody = document.querySelector('#vouchersTable tbody');
-    
+    const isOpenView = voucherView === 'open';
+    const openCount = allVouchers.filter(isVoucherOpen).length;
+
+    const openBtn = document.getElementById('voucherViewOpen');
+    const allBtn = document.getElementById('voucherViewAll');
+    openBtn.textContent = `📝 Noch einzupflegen (${openCount})`;
+    allBtn.textContent = `📋 Alle (${allVouchers.length})`;
+    openBtn.className = 'btn ' + (isOpenView ? 'btn-primary' : 'btn-secondary');
+    allBtn.className = 'btn ' + (isOpenView ? 'btn-secondary' : 'btn-primary');
+    // Kategorie-Filter nur bei „Alle“ (einzupflegen sind immer nur Gutscheine)
+    document.getElementById('voucherCategoryBox').style.display = isOpenView ? 'none' : 'flex';
+
+    const filter = document.getElementById('voucherCategoryFilter').value;
     let filtered = allVouchers;
-    if (filter === 'sonstiges') {
-        // Gutscheine: alte Kategorie „geschenkgutscheine“ und seit 14.12.2026 „sonstiges“
-        filtered = allVouchers.filter(v => v.category === 'sonstiges' || v.category === 'geschenkgutscheine');
-    } else if (filter !== 'all') {
-        filtered = allVouchers.filter(v => v.category === filter);
-    }
-    
+    if (isOpenView) filtered = allVouchers.filter(isVoucherOpen);
+    else if (filter === 'sonstiges') filtered = allVouchers.filter(isGiftVoucher);
+    else if (filter !== 'all') filtered = allVouchers.filter(v => v.category === filter);
+
     if (filtered.length === 0) {
         tbody.innerHTML = `
             <tr>
-                <td colspan="7" style="text-align: center; padding: 30px; color: #666;">
-                    Keine Gutscheine gefunden
+                <td colspan="8" style="text-align: center; padding: 30px; color: #666;">
+                    ${isOpenView ? '✅ Alle verkauften Gutscheine sind im Ticket-Shop eingepflegt' : 'Keine Gutscheine gefunden'}
                 </td>
-            </tr>
-        `;
+            </tr>`;
         return;
     }
-    
-    // Sortiere nach Datum (neueste zuerst)
-    filtered.sort((a, b) => new Date(b.date) - new Date(a.date));
-    
-tbody.innerHTML = filtered.map((voucher, index) => {
+
+    const esc = escapeAccountHtml;
+    tbody.innerHTML = filtered.map(voucher => {
         const date = new Date(voucher.date);
-        const dateStr = date.toLocaleDateString('de-DE');
-        const timeStr = date.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
-        
-        const categoryIcon = (voucher.category === 'geschenkgutscheine' || voucher.category === 'sonstiges') ? '🎁' : '💳';
-        const isCompleted = voucher.ticket_shop_completed || false;
-        
+        const gift = isGiftVoucher(voucher);
         return `
             <tr>
-                <td>${dateStr}</td>
-                <td>${timeStr}</td>
-                <td>${voucher.member_name}</td>
-                <td>${categoryIcon} ${voucher.product_name}</td>
-                <td style="font-weight: 600; color: #667eea;">${voucher.voucher_serial}</td>
-                <td style="font-family: monospace; color: #666;">${voucher.voucher_hologram}</td>
+                <td>${date.toLocaleDateString('de-DE')}</td>
+                <td>${date.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })}</td>
+                <td>${esc(voucher.member_name)}</td>
+                <td>${gift ? '🎁' : '💳'} ${esc(voucher.product_name)}</td>
+                <td style="font-weight: 600; color: #667eea;">${esc(voucher.voucher_serial)}</td>
+                <td style="font-family: monospace; color: #666;">${esc(voucher.voucher_hologram)}</td>
                 <td style="text-align: right; font-weight: bold;">${voucher.amount.toFixed(2)} €</td>
                 <td style="text-align: center;">
-                    <input type="checkbox" ${isCompleted ? 'checked' : ''} 
-                           onchange="toggleTicketShopCompleted(${index}, this.checked)"
-                           style="width: 20px; height: 20px; cursor: pointer;">
+                    ${gift ? `<input type="checkbox" ${voucher.ticket_shop_completed ? 'checked' : ''}
+                           title="Im Ticket-Shop eingepflegt"
+                           onchange="toggleTicketShopCompleted(${voucher.id}, this)"
+                           style="width: 20px; height: 20px; cursor: pointer;">` : '–'}
                 </td>
-            </tr>
-        `;
+            </tr>`;
     }).join('');
 }
 
-function toggleTicketShopCompleted(index, completed) {
-    const filter = document.getElementById('voucherCategoryFilter').value;
-    let filtered = allVouchers;
-    if (filter === 'sonstiges') {
-        // Gutscheine: alte Kategorie „geschenkgutscheine“ und seit 14.12.2026 „sonstiges“
-        filtered = allVouchers.filter(v => v.category === 'sonstiges' || v.category === 'geschenkgutscheine');
-    } else if (filter !== 'all') {
-        filtered = allVouchers.filter(v => v.category === filter);
+// Haken „Ticket-Shop“ in der Datenbank speichern (24.12.2026)
+async function toggleTicketShopCompleted(id, checkbox) {
+    const completed = checkbox.checked;
+    checkbox.disabled = true;
+    try {
+        await accountsApi(`/api/voucher-sales/${id}`, 'PUT', { ticket_shop_completed: completed });
+        const voucher = allVouchers.find(v => v.id === id);
+        if (voucher) voucher.ticket_shop_completed = completed;
+        renderVouchers();
+        renderOpenVouchersCard();
+        showAlert(completed
+            ? `Gutschein ${voucher ? voucher.voucher_serial : ''} als eingepflegt markiert (rückgängig unter „Alle“)`
+            : `Gutschein ${voucher ? voucher.voucher_serial : ''} ist wieder „noch einzupflegen“`, 'success');
+    } catch (error) {
+        checkbox.checked = !completed;
+        checkbox.disabled = false;
+        showAlert('Haken konnte nicht gespeichert werden: ' + error.message, 'error');
     }
-    filtered.sort((a, b) => new Date(b.date) - new Date(a.date));
-    
-    const voucher = filtered[index];
-    voucher.ticket_shop_completed = completed;
-    
-    // Hier könntest du optional den Status in die Datenbank speichern
-    console.log(`Gutschein ${voucher.voucher_serial}: Ticket-Shop ${completed ? 'erledigt' : 'nicht erledigt'}`);
+}
+
+// Dashboard: welche Gutscheine müssen noch in den Ticket-Shop? (ohne offene bleibt der Kasten ausgeblendet)
+function renderOpenVouchersCard() {
+    const card = document.getElementById('openVouchersCard');
+    if (!card) return;
+    const open = allVouchers.filter(isVoucherOpen);
+    card.style.display = open.length ? '' : 'none';
+    if (!open.length) return;
+    const esc = escapeAccountHtml;
+    const max = 10;
+    const sum = open.reduce((s, v) => s + v.amount, 0);
+    document.getElementById('openVouchersTitle').textContent =
+        `🎁 ${open.length} ${open.length === 1 ? 'Gutschein' : 'Gutscheine'} noch im Ticket-Shop einzupflegen (${sum.toFixed(2).replace('.', ',')} €)`;
+    document.getElementById('openVouchersList').innerHTML = open.slice(0, max).map(v => `
+        <div style="display: flex; flex-wrap: wrap; gap: 4px 16px; padding: 6px 0; border-bottom: 1px solid #edf2f7;">
+            <strong style="color: #667eea; min-width: 60px;">${esc(v.voucher_serial)}</strong>
+            <span style="flex: 1; min-width: 140px;">${esc(v.product_name)}</span>
+            <span style="color: #666;">Hologramm ${esc(v.voucher_hologram)}</span>
+            <span style="color: #666;">${new Date(v.date).toLocaleDateString('de-DE')}</span>
+        </div>`).join('')
+        + (open.length > max ? `<div style="padding: 8px 0; color: #666;">… und ${open.length - max} weitere</div>` : '')
+        + '<div style="padding-top: 8px; color: #667eea; font-weight: 600;">Zur Liste ➜</div>';
 }
 
 // ============ BARKASSEN-ABRECHNUNGEN ============
@@ -8145,6 +8316,13 @@ OK = abrechnen und Beleg öffnen
 Abbrechen = nur Beleg öffnen`);
     if (!ok) return;
 
+    // Während die Rückfrage offen war, kann weiter gebucht worden sein
+    const recheck = await apiCall(`/api/users/id/${user.id}`);
+    if (Math.abs(recheck.balance - user.balance) >= 0.005) {
+        alert(`„${name}“ wurde NICHT abgerechnet: Der Saldo hat sich gerade auf ${ccEuro(recheck.balance)} geändert.\n\nBitte den Beleg noch einmal öffnen und dann abrechnen.`);
+        return;
+    }
+
     const now = new Date();
     const billingNumber = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}-${String(now.getHours()).padStart(2, '0')}${String(now.getMinutes()).padStart(2, '0')}-BK${c.id}`;
     const isSepa = !!(user.sepa_active && user.iban);
@@ -8167,7 +8345,7 @@ Abbrechen = nur Beleg öffnen`);
     });
     await apiCall(`/api/users/${user.id}`, {
         method: 'PUT',
-        body: JSON.stringify({ ...user, balance: 0 })
+        body: JSON.stringify({ balance: 0 })
     });
     showAlert(`✅ ${name} abgerechnet (${ccEuro(amount)}, Abrechnung ${billingNumber}). Saldo ist jetzt 0 €.`, 'success');
 }

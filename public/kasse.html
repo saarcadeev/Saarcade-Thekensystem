@@ -3693,8 +3693,8 @@ function updateCartView() {
             }
 
             try {
+                // Nur die PIN-Felder senden, sonst würde ein veralteter Saldo mitgeschrieben
                 const updateData = {
-                    ...currentUser,
                     user_pin: newPin || null,
                     pin_require_for_name_search: pinForNameSearch,
                     pin_require_for_barcode: pinForBarcode
