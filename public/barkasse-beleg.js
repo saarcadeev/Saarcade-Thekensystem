@@ -210,16 +210,22 @@
     function treasurerFigures(c, rows, dayClosings) {
         const scope = productScope(c, dayClosings);
         const cash = { 19: 0, 7: 0, tickets: 0, 0: 0 };
+        const unbar = { 19: 0, 7: 0, tickets: 0, 0: 0 }; // Umsatz ohne Bargeld (Gutschein, Karte, Verzehrkarte)
         (rows || []).forEach(r => {
             const group = rowGroup(r);
             // mit Verzehrkarte bezahlte Produkte brachten kein Bargeld (Geld kam beim Kartenverkauf, 0 %)
-            cash[group] += (parseFloat(r.total) || 0) - (parseFloat(r.voucher_total) || 0) - (parseFloat(r.pretix_total) || 0) - (parseFloat(r.card_total) || 0);
+            const noCash = (parseFloat(r.voucher_total) || 0) + (parseFloat(r.pretix_total) || 0) + (parseFloat(r.card_total) || 0);
+            cash[group] += (parseFloat(r.total) || 0) - noCash;
+            unbar[group] += noCash;
         });
-        Object.keys(cash).forEach(k => { cash[k] = Math.round(cash[k] * 100) / 100; });
+        Object.keys(cash).forEach(k => {
+            cash[k] = Math.round(cash[k] * 100) / 100;
+            unbar[k] = Math.round(unbar[k] * 100) / 100;
+        });
         const surplus = Math.round(scope.reduce((s, x) => s + Math.max(parseFloat(x.difference) || 0, 0), 0) * 100) / 100;
         const shortage = Math.round(scope.reduce((s, x) => s + Math.max(-(parseFloat(x.difference) || 0), 0), 0) * 100) / 100;
         const system = Math.round(scope.reduce((s, x) => s + (parseFloat(x.revenue_system) || 0), 0) * 100) / 100;
-        return { cash, surplus, shortage, system, hasRows: Array.isArray(rows), nonCash: nonCashFigures(scope) };
+        return { cash, unbar, surplus, shortage, system, hasRows: Array.isArray(rows), nonCash: nonCashFigures(scope) };
     }
 
     // Unbare Zahlungen (16.12.2026): Karte (SumUp, inkl. Kontoausgleich von Mitgliedern) und pretix-Gutscheine
@@ -260,6 +266,9 @@
         const cashSum = Math.round((f.cash[19] + f.cash[7] + f.cash.tickets + f.cash[0]) * 100) / 100;
         const mismatch = filled && f.hasRows && Math.abs(cashSum - f.system) >= 0.01;
         const today = new Date().toLocaleDateString('de-DE');
+        // Umsatz ohne Bargeld je Konto (24.12.2026): gehört zu den Erlösen, aber nicht in den Barkassenbestand
+        const unbarParts = GROUPS.filter(g => f.unbar[g])
+            .map(g => `${g === 'tickets' ? 'Tickets 7' : g} % (Konto ${ACCOUNTS[g]}) ${euro(f.unbar[g])}`);
         return `
     <div class="treasurer">
         <h2>Eintragungen Kassenwart</h2>
@@ -275,6 +284,7 @@
         </table>
         ${mismatch ? `<p class="small">Hinweis: Einnahmen nach Steuersatz ${euro(cashSum)}, laut Tablet ${euro(f.system)} – bitte prüfen.</p>` : ''}
         ${(f.nonCash.cardAll || f.nonCash.pretix) ? `<p class="small">Nicht in der Barkasse (nur Bareinnahmen oben):${f.nonCash.cardAll ? ` Kartenzahlungen SumUp ${euro(f.nonCash.cardAll)}${f.nonCash.settlement ? ` (davon Kontoausgleich Mitglieder ${euro(f.nonCash.settlement)})` : ''} – kommen per Auszahlung aufs Bankkonto;` : ''}${f.nonCash.pretix ? ` pretix-Gutscheine ${euro(f.nonCash.pretix)};` : ''}</p>` : ''}
+        ${unbarParts.length ? `<p class="small"><strong>Zusätzlicher Umsatz ohne Bargeld:</strong> ${unbarParts.join(' · ')}</p>` : ''}
         <table class="treasurer-sign">
             <tr>
                 <td>${filled ? today : ''}<div class="line">Datum</div></td>
@@ -301,7 +311,8 @@
         const labels = { '19': 'Getränke<br>19 %', '7': 'Speisen<br>7 %', 'tickets': 'Tickets<br>7 %', '0': 'Gutscheine<br>0 %' };
         const sums = { '19': 0, '7': 0, 'tickets': 0, '0': 0 };
         const taxes = { '19': 0, '7': 0, 'tickets': 0, '0': 0 };
-        let qtySum = 0, totalSum = 0, voucherSum = 0, pretixSum = 0, cardSum = 0;
+        const paid = { voucher_total: {}, pretix_total: {}, card_total: {} }; // unbar bezahlt je Zahlungsart und Steuersatz
+        let qtySum = 0, totalSum = 0;
         const body = rows.map(r => {
             const rate = rowGroup(r);
             const total = parseFloat(r.total) || 0;
@@ -310,9 +321,7 @@
             taxes[rate] += total - total / (1 + pct / 100);
             qtySum += r.quantity || 0;
             totalSum += total;
-            voucherSum += parseFloat(r.voucher_total) || 0;
-            pretixSum += parseFloat(r.pretix_total) || 0;
-            cardSum += parseFloat(r.card_total) || 0;
+            Object.keys(paid).forEach(k => { paid[k][rate] = (paid[k][rate] || 0) + (parseFloat(r[k]) || 0); });
             return `
                 <tr>
                     <td>${escapeHtml(r.name)}</td>
@@ -323,6 +332,19 @@
         }).join('');
         const tax = group => Math.round(taxes[group] * 100) / 100;
         const scope = productScope(c, dayClosings);
+        // Aufteilung nach Zahlungsart je Steuersatz (24.12.2026): „bar“ entspricht dem Kassenwart-Feld
+        const cents = v => Math.round(v * 100) / 100;
+        const paidSum = k => cents(rates.reduce((s, x) => s + (paid[k][x] || 0), 0));
+        const voucherSum = paidSum('voucher_total'), pretixSum = paidSum('pretix_total'), cardSum = paidSum('card_total');
+        const splitRow = (label, value) => `<tr class="split"><td colspan="2">${label}</td><td class="num">${euro(cents(rates.reduce((s, x) => s + value(x), 0)))}</td>${rates.map(x => `<td class="num">${euro(cents(value(x)))}</td>`).join('')}</tr>`;
+        const unbarOf = x => Object.keys(paid).reduce((s, k) => s + (paid[k][x] || 0), 0);
+        const splitRows = (voucherSum || pretixSum || cardSum) ? [
+            splitRow('davon bar (Barkasse)', x => sums[x] - unbarOf(x)),
+            pretixSum ? splitRow('davon mit pretix-Gutschein', x => paid.pretix_total[x] || 0) : '',
+            cardSum ? splitRow('davon per Karte (SumUp)', x => paid.card_total[x] || 0) : '',
+            voucherSum ? splitRow('davon mit Verzehrkarte', x => paid.voucher_total[x] || 0) : ''
+        ].join('') : '';
+        const taxSum = cents(rates.reduce((s, x) => s + tax(x), 0));
         const scopeText = isShift
             ? 'Verkäufe dieser Schicht'
             : (scope.length > 1 ? `Verkäufe des ganzen Tages (${scope.length} Abrechnungen: ${scope.map(x => 'BK-' + x.id).join(', ')})` : 'Verkäufe des Tages');
@@ -335,7 +357,8 @@
             <tbody>${body}</tbody>
             <tfoot>
                 <tr><td>Gesamt</td><td class="num">${qtySum}</td><td class="num">${euro(totalSum)}</td>${rates.map(x => `<td class="num">${euro(sums[x])}</td>`).join('')}</tr>
-                <tr><td colspan="3">enthaltene Umsatzsteuer</td>${rates.map(x => `<td class="num">${euro(tax(x))}</td>`).join('')}</tr>
+                ${splitRows}
+                <tr><td colspan="2">enthaltene Umsatzsteuer (bar + unbar)</td><td class="num">${euro(taxSum)}</td>${rates.map(x => `<td class="num">${euro(tax(x))}</td>`).join('')}</tr>
             </tfoot>
         </table>
         ${voucherSum ? `<p class="small" style="margin-top: 6px;">davon mit Verzehrkarte bezahlt: ${euro(voucherSum)} (kein Bargeld – das Geld kam beim Kartenverkauf in die Kasse)</p>` : ''}
@@ -462,6 +485,7 @@
     table.count th { background: #eee; }
     .num { text-align: right; }
     table.count tfoot td { font-weight: bold; background: #f5f5f5; }
+    table.count tfoot tr.split td { font-weight: normal; }
     table.result { width: 100%; margin: 14px 0 0; border-collapse: collapse; }
     h2 + table.result { margin-top: 0; }
     td.num, th.num { white-space: nowrap; }
